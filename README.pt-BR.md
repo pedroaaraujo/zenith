@@ -17,7 +17,7 @@
 
 ## 🚀 Principais Recursos
 
-- ⚡ **Alta Concorrência & Baixa Latência**: Servidor HTTP embutido com suporte nativo a multi-threading (`fphttpapp`), modo FastCGI (`fpfcgi`) e arquitetura Zero-DOM.
+- ⚡ **Alta Concorrência & Baixa Latência**: Servidor HTTP embutido com suporte nativo a multi-threading (`fphttpapp`), modo FastCGI (`fpfcgi`) e arquitetura Zero-DOM. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 - 📦 **Serialização Multi-Formato**: Codecs Zero-DOM para 5 formatos canônicos: JSON, CBOR (binário RFC 8949), BSON (binário v1.1), XML e CSV (RFC 4180).
 - 🚀 **Roteador CRUD Automático (`Zenith.Crud`)**: Registro em 1 linha de 5 endpoints REST completos (`GET`, `GET :id`, `POST`, `PUT :id`, `DELETE :id`) fortemente tipados com validação, pool de conexões e documentação OpenAPI.
 - 🌐 **Internacionalização (i18n) e Mensagens Configuráveis**: Suporte unificado a múltiplos idiomas (`en-US`, `pt-BR`, `es-ES`) via `Zenith.Messages`, `DeltaModel.Messages` e `Swagger4Laz` (`ZENITH_LOCALE`, `SetZenithLocale`).

@@ -17,7 +17,7 @@
 
 ## 🚀 Características Principales
 
-- ⚡ **Alta Concurrencia y Baja Latencia**: Servidor HTTP integrado con soporte nativo para múltiples subprocesos (`fphttpapp`), modo FastCGI (`fpfcgi`) y arquitectura de flujo de bytes Zero-DOM.
+- ⚡ **Alta Concurrencia y Baja Latencia**: Servidor HTTP integrado con soporte nativo para múltiples subprocesos (`fphttpapp`), modo FastCGI (`fpfcgi`) y arquitectura de flujo de bytes Zero-DOM. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 - 📦 **Serialización Multiformato**: Códecs Zero-DOM para 5 formatos canónicos: JSON, CBOR (binario RFC 8949), BSON (binario v1.1), XML y CSV (RFC 4180).
 - 🚀 **Enrutador CRUD Automático (`Zenith.Crud`)**: Registro en 1 sola línea de 5 endpoints REST completos (`GET`, `GET :id`, `POST`, `PUT :id`, `DELETE :id`) fuertemente tipados con validación, pool de conexiones y documentación OpenAPI.
 - 🌐 **Internacionalización (i18n) y Mensajes Configurables**: Soporte multilingüe unificado (`en-US`, `pt-BR`, `es-ES`) mediante `Zenith.Messages`, `DeltaModel.Messages` y `Swagger4Laz` (`ZENITH_LOCALE`, `SetZenithLocale`).

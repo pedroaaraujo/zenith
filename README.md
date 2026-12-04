@@ -17,7 +17,7 @@
 
 ## 🚀 Key Features
 
-- ⚡ **High Concurrency & Low Latency**: Embedded HTTP server with native multi-threading (`fphttpapp`), FastCGI mode (`fpfcgi`), and Zero-DOM byte streaming architecture.
+- ⚡ **High Concurrency & Low Latency**: Embedded HTTP server with native multi-threading (`fphttpapp`), FastCGI mode (`fpfcgi`), and Zero-DOM byte streaming architecture. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 - 📦 **Multi-Format Serialization**: Zero-DOM codecs for 5 canonical formats: JSON, CBOR (RFC 8949 binary), BSON (v1.1 binary), XML, and CSV (RFC 4180).
 - 🚀 **Automatic CRUD Router (`Zenith.Crud`)**: 1-line registration of 5 full REST endpoints (`GET`, `GET :id`, `POST`, `PUT :id`, `DELETE :id`) strongly typed with validation, connection pooling, and OpenAPI documentation.
 - 🌐 **Internationalization (i18n) & Multi-Language Support**: Unified multilingual error and validation messages (`en-US`, `pt-BR`, `es-ES`) via `Zenith.Messages`, `DeltaModel.Messages`, and `Swagger4Laz` (`ZENITH_LOCALE`, `SetZenithLocale`).
