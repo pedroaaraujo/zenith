@@ -19,7 +19,10 @@ type
   { Modern Fluent REST CRUD Controller and Auto-Router for Zenith }
   TZenithCrud<T: TDeltaModel> = class
   private
-    class var FInstance: TZenithCrud<T>;
+    { Instâncias registradas para este T; o handler escolhe a de maior base path
+      que casa com a URL, permitindo vários CRUDs do mesmo modelo. }
+    class var FInstances: array of TZenithCrud<T>;
+    class function ResolveInstance(ARequest: TRequest): TZenithCrud<T>; static;
   private
     FPool: TDeltaConnectionPool;
     FBasePath: string;
@@ -165,16 +168,25 @@ begin
   FSecurityResolver := nil;
   FRBACPolicy := nil;
   FIsRBACPolicyOnly := False;
-  FInstance := Self;
+  SetLength(FInstances, Length(FInstances) + 1);
+  FInstances[High(FInstances)] := Self;
 end;
 
 destructor TZenithCrud<T>.Destroy;
+var
+  I, J: Integer;
 begin
   FRBACPolicy := nil;
   FInterceptor := nil;
   FSecurityResolver := nil;
-  if FInstance = Self then
-    FInstance := nil;
+  for I := 0 to High(FInstances) do
+    if FInstances[I] = Self then
+    begin
+      for J := I to High(FInstances) - 1 do
+        FInstances[J] := FInstances[J + 1];
+      SetLength(FInstances, Length(FInstances) - 1);
+      Break;
+    end;
   inherited Destroy;
 end;
 
@@ -317,39 +329,54 @@ begin
     FInterceptor.AfterDelete(ASecurity, ARequest, AId, AResponse);
 end;
 
+class function TZenithCrud<T>.ResolveInstance(ARequest: TRequest): TZenithCrud<T>;
+var
+  I, BestLen: Integer;
+  ReqPath, Base: string;
+begin
+  Result := nil;
+  BestLen := -1;
+  ReqPath := ARequest.PathInfo;
+  I := Pos('?', ReqPath);
+  if I > 0 then
+    Delete(ReqPath, I, MaxInt);
+  ReqPath := LowerCase(IncludeHTTPPathDelimiter(ReqPath));
+  for I := 0 to High(FInstances) do
+  begin
+    Base := LowerCase(IncludeHTTPPathDelimiter(FInstances[I].FBasePath));
+    if (Length(Base) > BestLen) and (Copy(ReqPath, 1, Length(Base)) = Base) then
+    begin
+      Result := FInstances[I];
+      BestLen := Length(Base);
+    end;
+  end;
+  if Result = nil then
+    raise EServerError.Create('TZenithCrud instance not initialized');
+end;
+
 class procedure TZenithCrud<T>.HandleGetAll(ARequest: TRequest; AResponse: TResponse);
 begin
-  if FInstance = nil then
-    raise EServerError.Create('TZenithCrud instance not initialized');
-  FInstance.DoGetAll(ARequest, AResponse);
+  ResolveInstance(ARequest).DoGetAll(ARequest, AResponse);
 end;
 
 class procedure TZenithCrud<T>.HandleGetById(ARequest: TRequest; AResponse: TResponse);
 begin
-  if FInstance = nil then
-    raise EServerError.Create('TZenithCrud instance not initialized');
-  FInstance.DoGetById(ARequest, AResponse);
+  ResolveInstance(ARequest).DoGetById(ARequest, AResponse);
 end;
 
 class procedure TZenithCrud<T>.HandleCreateItem(ARequest: TRequest; AResponse: TResponse);
 begin
-  if FInstance = nil then
-    raise EServerError.Create('TZenithCrud instance not initialized');
-  FInstance.DoCreateItem(ARequest, AResponse);
+  ResolveInstance(ARequest).DoCreateItem(ARequest, AResponse);
 end;
 
 class procedure TZenithCrud<T>.HandleUpdateItem(ARequest: TRequest; AResponse: TResponse);
 begin
-  if FInstance = nil then
-    raise EServerError.Create('TZenithCrud instance not initialized');
-  FInstance.DoUpdateItem(ARequest, AResponse);
+  ResolveInstance(ARequest).DoUpdateItem(ARequest, AResponse);
 end;
 
 class procedure TZenithCrud<T>.HandleDeleteItem(ARequest: TRequest; AResponse: TResponse);
 begin
-  if FInstance = nil then
-    raise EServerError.Create('TZenithCrud instance not initialized');
-  FInstance.DoDeleteItem(ARequest, AResponse);
+  ResolveInstance(ARequest).DoDeleteItem(ARequest, AResponse);
 end;
 
 { Repõe o PK após copiar o corpo da requisição sobre o registro existente.

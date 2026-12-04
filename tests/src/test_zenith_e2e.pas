@@ -22,7 +22,8 @@ uses
   DeltaModel, DeltaModel.Fields, DeltaModel.ORM.Interfaces,
   DeltaModel.ORM.Registry, DeltaModel.ORM.Dialects, DeltaModel.ORM.Driver.SQLDB,
   DeltaModel.ORM.Pool, DeltaModel.ORM.Schema,
-  Zenith.App, Zenith.Crud, Zenith.Auth.JWT, Zenith.Security, Zenith.Gzip, Zenith.Exceptions;
+  Zenith.App, Zenith.Crud, Zenith.Auth.JWT, Zenith.Security, Zenith.Gzip, Zenith.Exceptions,
+  Zenith.Crud.Interceptor;
 
 type
   TE2EItem = class(TDeltaModel)
@@ -44,6 +45,7 @@ type
   published
     procedure TestCrudAndSecurityEndToEnd;
     procedure TestProtectedJwtAndSwaggerGzip;
+    procedure TestTwoCrudsSameModelDifferentPaths;
   end;
 
 implementation
@@ -58,6 +60,7 @@ var
   GDbPath: string = '';
   GPool: TDeltaConnectionPool = nil;
   GCrud: specialize TZenithCrud<TE2EItem> = nil;
+  GCrudProtected: specialize TZenithCrud<TE2EItem> = nil;
   GPort: Word = 0;
   GServerThread: TAppServerThread = nil;
 
@@ -139,6 +142,12 @@ begin
   GPool := TDeltaConnectionPool.Create(DbUrl, 1, 5);
   GCrud := specialize TZenithCrud<TE2EItem>.Create('/e2e/items', GPool);
   GCrud.WithTag('E2E').Register;
+
+  { Segundo CRUD do MESMO modelo em outro caminho, exigindo autenticação }
+  GCrudProtected := specialize TZenithCrud<TE2EItem>.Create('/e2e/items-secure', GPool);
+  GCrudProtected.WithTag('E2ESecure')
+    .WithRBAC(specialize TZRBACPolicy<TE2EItem>.Create.RequireAuth)
+    .Register;
 
   HTTPRouter.RegisterRoute('/e2e/protected', rmGet, @ProtectedEchoHandler);
   HTTPRouter.RegisterRoute('/e2e/large', rmGet, @LargeJsonHandler);
@@ -244,6 +253,28 @@ begin
   end;
 end;
 
+procedure TTestZenithE2E.TestTwoCrudsSameModelDifferentPaths;
+var
+  Client: TFPHTTPClient;
+begin
+  Client := TFPHTTPClient.Create(nil);
+  try
+    Client.AllowRedirect := False;
+    { O CRUD aberto continua respondendo... }
+    Client.Get(BaseUrl + '/e2e/items');
+    AssertEquals(200, Client.ResponseStatusCode);
+    { ...enquanto o CRUD do mesmo modelo com RBAC exige autenticação }
+    try
+      Client.Get(BaseUrl + '/e2e/items-secure');
+    except
+      on E: EHTTPClient do ;
+    end;
+    AssertEquals(401, Client.ResponseStatusCode);
+  finally
+    Client.Free;
+  end;
+end;
+
 procedure TTestZenithE2E.TestProtectedJwtAndSwaggerGzip;
 var
   Client: TFPHTTPClient;
@@ -310,6 +341,7 @@ finalization
     GServerThread.WaitFor;
     GServerThread.Free;
   end;
+  FreeAndNil(GCrudProtected);
   FreeAndNil(GCrud);
   FreeAndNil(GPool);
   if (GDbPath <> '') and FileExists(GDbPath) then
