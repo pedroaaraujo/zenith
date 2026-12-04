@@ -23,7 +23,8 @@ uses
   DeltaModel, DeltaModel.Fields,
   Zenith.Hash, Zenith.Env, Zenith.Exceptions, Zenith.Auth.JWT,
   Zenith.Idempotency, Zenith.Preconditions, Zenith.MergePatch,
-  Zenith.WebSocket, Zenith.Gzip, Zenith.Log;
+  Zenith.WebSocket, Zenith.Gzip, Zenith.Log,
+  Zenith.Consts, Zenith.Constants;
 
 type
   TPatchProbe = class(TDeltaModel)
@@ -37,6 +38,13 @@ type
     property notes: TDFStringNull read FNotes write FNotes;
   public
     procedure AfterConstruction; override;
+  end;
+
+  { Resposta mínima para inspecionar cabeçalhos sem rede }
+  TProbeResponse = class(TResponse)
+  protected
+    procedure DoSendHeaders(Headers: TStrings); override;
+    procedure DoSendContent; override;
   end;
 
   { TTestZenithUnit }
@@ -54,9 +62,19 @@ type
     procedure TestWebSocketHandshakeAndFrames;
     procedure TestGzipThresholdAndMimeFilter;
     procedure TestLoggerStructuredJsonAndAsyncFile;
+    procedure TestLegacyConstsMatchConstants;
+    procedure TestPreconditionFailedContentType;
   end;
 
 implementation
+
+procedure TProbeResponse.DoSendHeaders(Headers: TStrings);
+begin
+end;
+
+procedure TProbeResponse.DoSendContent;
+begin
+end;
 
 procedure TPatchProbe.AfterConstruction;
 begin
@@ -438,6 +456,46 @@ begin
     if Logger <> nil then Logger.Free;
     Lines.Free;
     if FileExists(LogPath) then DeleteFile(LogPath);
+  end;
+end;
+
+{$PUSH}
+{$WARN SYMBOL_DEPRECATED OFF}
+procedure TTestZenithUnit.TestLegacyConstsMatchConstants;
+begin
+  AssertEquals(HTTP_STATUS_OK, StatusOK);
+  AssertEquals(HTTP_STATUS_CREATED, StatusCreated);
+  AssertEquals(HTTP_STATUS_NO_CONTENT, StatusNoContent);
+  AssertEquals(HTTP_STATUS_NOT_MODIFIED, StatusNotModified);
+  AssertEquals(HTTP_STATUS_BAD_REQUEST, StatusBadRequest);
+  AssertEquals(HTTP_STATUS_UNAUTHORIZED, StatusUnauthorized);
+  AssertEquals(HTTP_STATUS_FORBIDDEN, StatusForbidden);
+  AssertEquals(HTTP_STATUS_NOT_FOUND, StatusNotFound);
+  AssertEquals(HTTP_STATUS_CONFLICT, StatusConflict);
+  AssertEquals(HTTP_STATUS_PRECONDITION_FAILED, StatusPreconditionFailed);
+  AssertEquals(HTTP_STATUS_UNSUPPORTED_MEDIA_TYPE, StatusUnsupportedMediaType);
+  AssertEquals(HTTP_STATUS_UNPROCESSABLE_ENTITY, StatusUnprocessableEntity);
+  AssertEquals(HTTP_STATUS_TOO_MANY_REQUESTS, StatusTooManyRequests);
+  AssertEquals(HTTP_STATUS_INTERNAL_SERVER_ERROR, StatusInternalServerError);
+  AssertEquals(MIME_APPLICATION_JSON_UTF8, ApplicationJson);
+  AssertEquals(MIME_APPLICATION_PROBLEM_JSON_UTF8, ApplicationProblemJson);
+end;
+{$POP}
+
+procedure TTestZenithUnit.TestPreconditionFailedContentType;
+var
+  Req: TRequest;
+  Resp: TProbeResponse;
+begin
+  Req := TRequest.Create;
+  Resp := TProbeResponse.Create(Req);
+  try
+    TZenithPreconditions.WritePreconditionFailed(Resp, 'x');
+    AssertEquals(412, Resp.Code);
+    AssertEquals('application/problem+json; charset=utf-8', Resp.ContentType);
+  finally
+    Resp.Free;
+    Req.Free;
   end;
 end;
 
