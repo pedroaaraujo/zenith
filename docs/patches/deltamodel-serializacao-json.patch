@@ -1,0 +1,442 @@
+diff --git a/src/DeltaModel.Fields.pas b/src/DeltaModel.Fields.pas
+index 3914fc5..0a8327c 100644
+--- a/src/DeltaModel.Fields.pas
++++ b/src/DeltaModel.Fields.pas
+@@ -668,6 +668,10 @@ type
+ { Formats a Double in pure fixed-point decimal notation without scientific notation }
+ function DeltaFormatFloatFixed(const AValue: Double; AMaxDecimals: Integer = 8): string;
+ 
++{ Implementação de referência (lenta, via FloatToStrF) de DeltaFormatFloatFixed.
++  Mantida para testes diferenciais do caminho rápido; produz saída idêntica. }
++function DeltaFormatFloatFixedReference(const AValue: Double; AMaxDecimals: Integer = 8): string;
++
+ { Formats a Currency using exact 64-bit scaled integer arithmetic without scientific notation }
+ function DeltaFormatCurrencyFixed(const AValue: Currency): string;
+ 
+@@ -1106,7 +1110,88 @@ begin
+     Result := IntToStr(IntPart) + '.' + Copy(FracBuf, 1, FracLen);
+ end;
+ 
++const
++  DELTA_POW10: array[0..8] of Int64 =
++    (1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000);
++
++{ Caminho rápido: quando |valor| < 1e6 e valor*10^k está a menos de 1e-6 de um
++  inteiro (valor "limpo" com até k casas, como 1.5 ou 12.25), o resultado é
++  exatamente o dos 15 dígitos significativos de FloatToStrF; qualquer outro caso
++  (incl. NaN/Inf, empates de arredondamento, k fora de 0..8) cai na referência. }
+ function DeltaFormatFloatFixed(const AValue: Double; AMaxDecimals: Integer = 8): string;
++var
++  A, X: Double;
++  R, P, IntPart, FracPart: Int64;
++  Buf: array[0..31] of Char;
++  Pos, FracDigits, I: Integer;
++  Tmp: array[0..19] of Char;
++  TmpLen: Integer;
++begin
++  { NaN/Inf primeiro: comparar NaN com FPU em modo exceção levanta EInvalidOp }
++  if (AMaxDecimals >= 0) and (AMaxDecimals <= 8) and not (IsNan(AValue) or IsInfinite(AValue)) then
++  begin
++    A := Abs(AValue);
++    if (A > 0.0) and (A < 1.0E6) then
++    begin
++      P := DELTA_POW10[AMaxDecimals];
++      X := A * P;
++      R := Round(X);
++      if Abs(X - R) < 1.0E-6 then
++      begin
++        if R = 0 then
++          Exit('0');
++        IntPart := R div P;
++        FracPart := R mod P;
++        Pos := 0;
++        if AValue < 0 then
++        begin
++          Buf[Pos] := '-';
++          Inc(Pos);
++        end;
++        TmpLen := 0;
++        if IntPart = 0 then
++        begin
++          Tmp[0] := '0';
++          TmpLen := 1;
++        end
++        else
++          while IntPart > 0 do
++          begin
++            Tmp[TmpLen] := Char(Ord('0') + (IntPart mod 10));
++            Inc(TmpLen);
++            IntPart := IntPart div 10;
++          end;
++        for I := TmpLen - 1 downto 0 do
++        begin
++          Buf[Pos] := Tmp[I];
++          Inc(Pos);
++        end;
++        if FracPart > 0 then
++        begin
++          FracDigits := AMaxDecimals;
++          while (FracPart mod 10) = 0 do
++          begin
++            FracPart := FracPart div 10;
++            Dec(FracDigits);
++          end;
++          Buf[Pos] := '.';
++          Inc(Pos);
++          Inc(Pos, FracDigits);
++          for I := 1 to FracDigits do
++          begin
++            Buf[Pos - I] := Char(Ord('0') + (FracPart mod 10));
++            FracPart := FracPart div 10;
++          end;
++        end;
++        SetString(Result, PChar(@Buf[0]), Pos);
++        Exit;
++      end;
++    end;
++  end;
++  Result := DeltaFormatFloatFixedReference(AValue, AMaxDecimals);
++end;
++
++function DeltaFormatFloatFixedReference(const AValue: Double; AMaxDecimals: Integer = 8): string;
+ var
+   S: string;
+   I, EffDecimals, IntDigits: Integer;
+diff --git a/src/DeltaModel.JsonStreamer.pas b/src/DeltaModel.JsonStreamer.pas
+index ef45d21..02a2029 100644
+--- a/src/DeltaModel.JsonStreamer.pas
++++ b/src/DeltaModel.JsonStreamer.pas
+@@ -27,10 +27,11 @@ type
+     procedure EnsureCapacity(AAdditional: Integer);
+     procedure AppendChar(C: AnsiChar); inline;
+     procedure AppendRaw(const S: RawByteString); inline;
++    procedure AppendBytes(P: Pointer; ALen: Integer);
+     procedure AppendString(const S: string);
+     procedure AppendFloat(const AValue: Double; AMaxDecimals: Integer = 8);
+     procedure AppendCurrency(const AValue: Currency); inline;
+-    procedure AppendInt64(const AValue: Int64); inline;
++    procedure AppendInt64(const AValue: Int64);
+     procedure AppendBoolean(const AValue: Boolean); inline;
+     procedure AppendNull; inline;
+     procedure WriteFloatProperty(AObj: TObject; APropInfo: PPropInfo);
+@@ -107,17 +108,32 @@ begin
+   Inc(FLen, L);
+ end;
+ 
++procedure TDeltaFastJsonStreamer.AppendBytes(P: Pointer; ALen: Integer);
++begin
++  if ALen <= 0 then Exit;
++  if FLen + ALen > FCapacity then
++    EnsureCapacity(ALen);
++  Move(P^, FBuffer[FLen + 1], ALen);
++  Inc(FLen, ALen);
++end;
++
+ procedure TDeltaFastJsonStreamer.AppendString(const S: string);
+ var
+-  I, L: Integer;
++  I, L, RunStart: Integer;
+   C: Char;
+ begin
+   L := Length(S);
+-  EnsureCapacity(L + 8);
++  EnsureCapacity(L + 2);
+   AppendChar('"');
++  RunStart := 1;
+   for I := 1 to L do
+   begin
+     C := S[I];
++    { Caracteres comuns são copiados em bloco; só os especiais interrompem a corrida }
++    if (C >= ' ') and (C <> '"') and (C <> '\') then
++      Continue;
++    AppendBytes(PAnsiChar(Pointer(S)) + (RunStart - 1), I - RunStart);
++    RunStart := I + 1;
+     case C of
+       '"':  AppendRaw('\"');
+       '\':  AppendRaw('\\');
+@@ -126,12 +142,11 @@ begin
+       #10:  AppendRaw('\n');
+       #12:  AppendRaw('\f');
+       #13:  AppendRaw('\r');
+-      #0..#7, #11, #14..#31:
+-        AppendRaw('\u' + IntToHex(Ord(C), 4));
+     else
+-      AppendChar(C);
++      AppendRaw('\u' + IntToHex(Ord(C), 4));
+     end;
+   end;
++  AppendBytes(PAnsiChar(Pointer(S)) + (RunStart - 1), L - RunStart + 1);
+   AppendChar('"');
+ end;
+ 
+@@ -156,8 +171,34 @@ begin
+ end;
+ 
+ procedure TDeltaFastJsonStreamer.AppendInt64(const AValue: Int64);
++var
++  Tmp: array[0..20] of AnsiChar;
++  U: QWord;
++  N: Integer;
+ begin
+-  AppendRaw(IntToStr(AValue));
++  if AValue < 0 then
++    U := QWord(-(AValue + 1)) + 1
++  else
++    U := QWord(AValue);
++  N := 0;
++  repeat
++    Tmp[N] := AnsiChar(Ord('0') + (U mod 10));
++    Inc(N);
++    U := U div 10;
++  until U = 0;
++  if FLen + N + 1 > FCapacity then
++    EnsureCapacity(N + 1);
++  if AValue < 0 then
++  begin
++    Inc(FLen);
++    FBuffer[FLen] := '-';
++  end;
++  while N > 0 do
++  begin
++    Dec(N);
++    Inc(FLen);
++    FBuffer[FLen] := Tmp[N];
++  end;
+ end;
+ 
+ procedure TDeltaFastJsonStreamer.AppendBoolean(const AValue: Boolean);
+diff --git a/tests/src/test_deltamodel_json_format.pas b/tests/src/test_deltamodel_json_format.pas
+new file mode 100644
+index 0000000..e7ad852
+--- /dev/null
++++ b/tests/src/test_deltamodel_json_format.pas
+@@ -0,0 +1,186 @@
++{
++  DeltaModel - Testes do formatador/streamer JSON otimizado
++  - DeltaFormatFloatFixed (caminho rápido) idêntico à implementação de referência
++  - TDeltaFastJsonStreamer: escapes de string, inteiros extremos e fronteiras de buffer
++}
++
++{$mode ObjFPC}{$H+}
++
++unit test_deltamodel_json_format;
++
++interface
++
++uses
++  Classes, SysUtils, Math, fpcunit, testregistry, fpjson, jsonparser,
++  DeltaModel, DeltaModel.Fields, DeltaModel.JsonStreamer;
++
++type
++  TJsonProbe = class(TDeltaModel)
++  private
++    FText: TDFStringRequired;
++    FBig: TDFInt64Required;
++    FValue: TDFFloatRequired;
++  published
++    property text: TDFStringRequired read FText write FText;
++    property big: TDFInt64Required read FBig write FBig;
++    property value: TDFFloatRequired read FValue write FValue;
++  end;
++
++  TTestJsonFormat = class(TTestCase)
++  private
++    procedure CheckFloat(AValue: Double; ADecimals: Integer);
++  published
++    procedure TestFloatFastPathMatchesReferenceOnKnownValues;
++    procedure TestFloatFastPathMatchesReferenceOnRandomValues;
++    procedure TestStringEscapesRoundTrip;
++    procedure TestLongStringsAcrossBufferGrowth;
++    procedure TestInt64Extremes;
++  end;
++
++implementation
++
++procedure TTestJsonFormat.CheckFloat(AValue: Double; ADecimals: Integer);
++begin
++  AssertEquals(Format('valor=%g casas=%d', [AValue, ADecimals]),
++    DeltaFormatFloatFixedReference(AValue, ADecimals),
++    DeltaFormatFloatFixed(AValue, ADecimals));
++end;
++
++procedure TTestJsonFormat.TestFloatFastPathMatchesReferenceOnKnownValues;
++const
++  Vals: array[0..27] of Double = (0, 1, -1, 1.5, -1.5, 0.1, 0.2, 0.1 + 0.2, 0.30000000000000004,
++    12.25, 999999.99999999, 999999.999999999, 1000000, 1234567.891, 0.000000005, 0.000000015,
++    1E-9, -1E-9, 0.5, 2.5, 100, 123456.78901234, 1E15, 1E-300, 4.35, 8.675, 0.285, 1.005);
++var
++  I, K: Integer;
++begin
++  for I := Low(Vals) to High(Vals) do
++    for K := -1 to 10 do
++      CheckFloat(Vals[I], K);
++  CheckFloat(NaN, 8);
++  CheckFloat(Infinity, 8);
++  CheckFloat(-Infinity, 8);
++end;
++
++procedure TTestJsonFormat.TestFloatFastPathMatchesReferenceOnRandomValues;
++var
++  I, K: Integer;
++  V: Double;
++begin
++  RandSeed := 20261204;
++  for I := 1 to 400000 do
++  begin
++    K := Random(9);
++    case I mod 5 of
++      0: V := Random(2000000) / 100;                    { duas casas }
++      1: V := (Random(2000000) - 1000000) * 1.5;        { múltiplos de 1,5 }
++      2: V := Random(100000000) / 1000000;              { seis casas }
++      3: V := (Random - 0.5) * 2000000;                 { fração arbitrária }
++    else
++      V := Random(1000) / 8 + Random(10) * 1E-8;        { casas binárias + ruído }
++    end;
++    CheckFloat(V, K);
++    CheckFloat(V, 8);
++  end;
++end;
++
++procedure TTestJsonFormat.TestStringEscapesRoundTrip;
++var
++  M: TJsonProbe;
++  Txt, Json: string;
++  Parsed: TJSONData;
++  C: Integer;
++begin
++  Txt := 'aspas " barra \ tab ' + #9 + ' nl ' + #10 + ' cr ' + #13 + ' bs ' + #8 + ' ff ' + #12 +
++         ' ctrl ' + #1 + #31 + ' fim';
++  M := TJsonProbe.Create;
++  try
++    M.text.Value := Txt;
++    Json := M.ToJson;
++    Parsed := GetJSON(Json);
++    try
++      AssertEquals(Txt, TJSONObject(Parsed).Strings['text']);
++    finally
++      Parsed.Free;
++    end;
++    { cada caractere especial isolado, no início, meio e fim }
++    { NUL: fpjson descarta #0 ao ler; verificamos o texto JSON gerado }
++    M.text.Value := #0 + 'x' + #0;
++    AssertTrue('NUL escapado', Pos('"text":"\u0000x\u0000"', M.ToJson) > 0);
++    for C := 1 to 31 do
++    begin
++      M.text.Value := Chr(C) + 'x' + Chr(C) + 'yy' + Chr(C);
++      Parsed := GetJSON(M.ToJson);
++      try
++        AssertEquals('ctrl ' + IntToStr(C), M.text.Value, TJSONObject(Parsed).Strings['text']);
++      finally
++        Parsed.Free;
++      end;
++    end;
++    M.text.Value := '';
++    Parsed := GetJSON(M.ToJson);
++    try
++      AssertEquals('', TJSONObject(Parsed).Strings['text']);
++    finally
++      Parsed.Free;
++    end;
++  finally
++    M.Free;
++  end;
++end;
++
++procedure TTestJsonFormat.TestLongStringsAcrossBufferGrowth;
++var
++  M: TJsonProbe;
++  Txt: string;
++  Parsed: TJSONData;
++  Len, Idx: Integer;
++const
++  Lens: array[0..9] of Integer = (1, 255, 256, 1023, 1024, 1025, 4095, 4096, 4097, 70000);
++begin
++  M := TJsonProbe.Create;
++  try
++    M.text.Size := 100000;  { padrão do campo é 255 caracteres }
++    for Idx := Low(Lens) to High(Lens) do
++    begin
++      Len := Lens[Idx];
++      Txt := StringOfChar('a', Len div 2) + '"' + StringOfChar('b', Len - Len div 2);
++      M.text.Value := Txt;
++      Parsed := GetJSON(M.ToJson);
++      try
++        AssertEquals('len ' + IntToStr(Len), Txt, TJSONObject(Parsed).Strings['text']);
++      finally
++        Parsed.Free;
++      end;
++    end;
++  finally
++    M.Free;
++  end;
++end;
++
++procedure TTestJsonFormat.TestInt64Extremes;
++var
++  M: TJsonProbe;
++  Vals: array[0..7] of Int64;
++  I: Integer;
++  Json: string;
++begin
++  Vals[0] := 0; Vals[1] := 1; Vals[2] := -1; Vals[3] := 9; Vals[4] := 10;
++  Vals[5] := High(Int64); Vals[6] := Low(Int64); Vals[7] := -1234567890123;
++  M := TJsonProbe.Create;
++  try
++    for I := Low(Vals) to High(Vals) do
++    begin
++      M.big.Value := Vals[I];
++      Json := M.ToJson;
++      AssertTrue(IntToStr(Vals[I]), Pos('"big":' + IntToStr(Vals[I]) + ',', Json) > 0);
++    end;
++  finally
++    M.Free;
++  end;
++end;
++
++initialization
++  RegisterTest(TTestJsonFormat);
++
++end.
+diff --git a/tests/test_json_format_runner.lpr b/tests/test_json_format_runner.lpr
+new file mode 100644
+index 0000000..95a6788
+--- /dev/null
++++ b/tests/test_json_format_runner.lpr
+@@ -0,0 +1,37 @@
++program test_json_format_runner;
++
++{$mode ObjFPC}{$H+}
++
++uses
++  {$IFDEF UNIX}
++  cthreads,
++  cwstring,
++  {$ENDIF}
++  Classes, SysUtils, consoletestrunner,
++  test_deltamodel_json_format;
++
++type
++  { TJsonFormatTestRunner }
++  TJsonFormatTestRunner = class(TTestRunner)
++  protected
++    procedure WriteCustomHelp; override;
++  end;
++
++procedure TJsonFormatTestRunner.WriteCustomHelp;
++begin
++  inherited WriteCustomHelp;
++  WriteLn('Runner do formatador JSON otimizado do DeltaModel.');
++end;
++
++var
++  Application: TJsonFormatTestRunner;
++begin
++  Application := TJsonFormatTestRunner.Create(nil);
++  try
++    Application.Initialize;
++    Application.Title := 'DeltaModel Domains FPCUnit Runner';
++    Application.Run;
++  finally
++    Application.Free;
++  end;
++end.

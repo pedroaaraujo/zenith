@@ -3,17 +3,20 @@
 # Requisitos: fpc, ab (ApacheBench), curl. Executa tudo em localhost.
 # Variáveis: ROUNDS (3), REQS (requisições por instância ab, 5000),
 #            PROCS (instâncias ab paralelas, 4), CONC (concorrência por ab, 16),
-#            WARMUP (requisições de aquecimento por endpoint, 8000)
+#            WARMUP (requisições de aquecimento por endpoint, 8000),
+#            MEMMGR (fpc = gerenciador de memória padrão do FPC; cmem = malloc da libc,
+#            aplicado aos dois servidores; padrão fpc)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-${TMPDIR:-/tmp}/zenith-bench}"
-ROUNDS="${ROUNDS:-3}"; REQS="${REQS:-5000}"; PROCS="${PROCS:-4}"; CONC="${CONC:-16}"; WARMUP="${WARMUP:-8000}"
+ROUNDS="${ROUNDS:-3}"; REQS="${REQS:-5000}"; PROCS="${PROCS:-4}"; CONC="${CONC:-16}"; WARMUP="${WARMUP:-8000}"; MEMMGR="${MEMMGR:-fpc}"
+MMDEF=(); [[ $MEMMGR == cmem ]] && MMDEF=(-dUSE_CMEM)
 mkdir -p "$OUT/fu" "$OUT/zu"
 
 echo "[build] fpWeb (somente units do FPC)"
-fpc -O2 -MObjFPC -Sh -FE"$OUT" -FU"$OUT/fu" "$ROOT/bench/fpweb/fpweb_bench.lpr" >/dev/null
+fpc -B -O2 -MObjFPC -Sh "${MMDEF[@]}" -FE"$OUT" -FU"$OUT/fu" "$ROOT/bench/fpweb/fpweb_bench.lpr" >/dev/null
 echo "[build] Zenith"
-fpc -O2 -MObjFPC -Sh -Fu"$ROOT/src" -Fu"$ROOT/src/deltamodel/src" \
+fpc -B -O2 -MObjFPC -Sh "${MMDEF[@]}" -Fu"$ROOT/src" -Fu"$ROOT/src/deltamodel/src" \
     -Fu"$ROOT/src/deltamodel/src/orm" -Fu"$ROOT/src/deltamodel/src/orm/dialects" -Fu"$ROOT/src/deltamodel/src/orm/drivers" \
     -Fu"$ROOT/src/swagger4laz" \
     -Fu"$ROOT/bench/zenith" -FE"$OUT" -FU"$OUT/zu" "$ROOT/bench/zenith/zenith_bench.lpr" >/dev/null

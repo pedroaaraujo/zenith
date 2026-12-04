@@ -9,6 +9,7 @@ program fpweb_bench;
 
 uses
   {$IFDEF UNIX}
+  {$IFDEF USE_CMEM}cmem,{$ENDIF}
   cthreads, cwstring,
   {$ENDIF}
   Classes, SysUtils, fpjson, jsonparser, httpdefs, httproute, fphttpapp;
