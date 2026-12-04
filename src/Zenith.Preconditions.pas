@@ -21,7 +21,7 @@ interface
 
 uses
   Classes, SysUtils, DateUtils, HTTPDefs, httpprotocol,
-  Zenith.Consts, DeltaModel, DeltaModel.ETag;
+  Zenith.Constants, DeltaModel, DeltaModel.ETag;
 
 type
   { Outcome of evaluating RFC 7232 conditional request headers }
@@ -373,7 +373,7 @@ begin
     if not MatchesETagList(ACurrentETag, IfMatchVal, True, AResourceExists) then
     begin
       Result.Outcome := prPreconditionFailed;
-      Result.StatusCode := StatusPreconditionFailed;
+      Result.StatusCode := HTTP_STATUS_PRECONDITION_FAILED;
       Result.FailedHeader := 'If-Match';
       Result.Detail := 'Resource entity tag does not match the If-Match precondition.';
       Exit;
@@ -393,7 +393,7 @@ begin
       if LastModSec > HeaderSec then
       begin
         Result.Outcome := prPreconditionFailed;
-        Result.StatusCode := StatusPreconditionFailed;
+        Result.StatusCode := HTTP_STATUS_PRECONDITION_FAILED;
         Result.FailedHeader := 'If-Unmodified-Since';
         Result.Detail := 'Resource has been modified after the If-Unmodified-Since timestamp.';
         Exit;
@@ -413,14 +413,14 @@ begin
       if IsReadOnlyMethod(AMethod) then
       begin
         Result.Outcome := prNotModified;
-        Result.StatusCode := StatusNotModified;
+        Result.StatusCode := HTTP_STATUS_NOT_MODIFIED;
         Result.FailedHeader := 'If-None-Match';
         Result.Detail := '';
       end
       else
       begin
         Result.Outcome := prPreconditionFailed;
-        Result.StatusCode := StatusPreconditionFailed;
+        Result.StatusCode := HTTP_STATUS_PRECONDITION_FAILED;
         Result.FailedHeader := 'If-None-Match';
         Result.Detail := 'Resource matches an entity tag prohibited by the If-None-Match precondition.';
       end;
@@ -444,7 +444,7 @@ begin
       if LastModSec <= HeaderSec then
       begin
         Result.Outcome := prNotModified;
-        Result.StatusCode := StatusNotModified;
+        Result.StatusCode := HTTP_STATUS_NOT_MODIFIED;
         Result.FailedHeader := 'If-Modified-Since';
         Result.Detail := '';
         Exit;
@@ -495,7 +495,7 @@ class procedure TZenithPreconditions.WriteNotModified(AResponse: TResponse;
   const AETag: string; ALastModifiedUTC: TDateTime = 0);
 begin
   if AResponse = nil then Exit;
-  AResponse.Code := StatusNotModified;
+  AResponse.Code := HTTP_STATUS_NOT_MODIFIED;
   SetValidators(AResponse, AETag, ALastModifiedUTC);
   { Zero payload allocation: ensure body is strictly empty per RFC 7232 Section 4.1 }
   if Assigned(AResponse.ContentStream) then
@@ -508,8 +508,8 @@ class procedure TZenithPreconditions.WritePreconditionFailed(AResponse: TRespons
   const ADetail: string; const ACurrentETag: string = '');
 begin
   if AResponse = nil then Exit;
-  AResponse.Code := StatusPreconditionFailed;
-  AResponse.ContentType := ApplicationProblemJson;
+  AResponse.Code := HTTP_STATUS_PRECONDITION_FAILED;
+  AResponse.ContentType := MIME_APPLICATION_PROBLEM_JSON_UTF8;
   if ACurrentETag <> '' then
     AResponse.SetHeader(hhETag, ACurrentETag);
   AResponse.Content :=
