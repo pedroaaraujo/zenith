@@ -7,7 +7,7 @@ uses
   cthreads,
   {$ENDIF}
   Classes, SysUtils, consoletestrunner,
-  test_zenith_security;
+  test_zenith_security, test_zenith_jwt;
 
 type
   TSecurityTestRunner = class(TTestRunner)

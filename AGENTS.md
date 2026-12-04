@@ -21,4 +21,4 @@ Projeto Free Pascal/Lazarus. Fontes principais em `src`, exemplos em `demo`.
 - Rotinas chamadas por métodos genéricos precisam estar na seção `interface`.
 - O pool do DeltaModel faz rollback ao devolver a conexão: toda escrita feita
   com `IDeltaConnection` emprestada de `TDeltaConnectionPool` precisa de `Commit` explícito.
-- Testes: `tests/src/test_security_runner.lpr`, `tests/src/test_sse_runner.lpr` e `tests/src/test_zenith_runner.lpr`.
+- Testes (o runner de segurança inclui `test_zenith_jwt.pas`; o CI roda os três com `-gh -gl` e falha em vazamentos): `tests/src/test_security_runner.lpr`, `tests/src/test_sse_runner.lpr` e `tests/src/test_zenith_runner.lpr`.
