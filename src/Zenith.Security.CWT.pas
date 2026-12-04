@@ -740,7 +740,15 @@ begin
   Result := False;
   ACount := 0;
   if not ReadHeader(Major, ACount, AddInfo) then Exit;
-  Result := (Major = 4);
+  if Major <> 4 then Exit;
+  { Cada elemento ocupa >= 1 byte: contagem maior que o restante é inválida.
+    Impede laços de 2^64 iterações sobre dados inexistentes (DoS antes da assinatura). }
+  if ACount > UInt64(Remaining) then
+  begin
+    ACount := 0;
+    Exit;
+  end;
+  Result := True;
 end;
 
 function TCborReader.ReadMapHeader(out APairCount: UInt64): Boolean;
@@ -750,7 +758,14 @@ begin
   Result := False;
   APairCount := 0;
   if not ReadHeader(Major, APairCount, AddInfo) then Exit;
-  Result := (Major = 5);
+  if Major <> 5 then Exit;
+  { Cada par ocupa >= 2 bytes (chave + valor); ver ReadArrayHeader. }
+  if APairCount > UInt64(Remaining) div 2 then
+  begin
+    APairCount := 0;
+    Exit;
+  end;
+  Result := True;
 end;
 
 function TCborReader.ReadBoolean(out B: Boolean): Boolean;
@@ -1436,6 +1451,15 @@ var
   SecretList: TStringList;
   SecretKey: string;
   NowUnix: Int64;
+
+  { Claim padrão ilegível/ com tipo errado => token malformado (fail-closed).
+    Sem isto, um `exp` com tipo errado ficava 0 e o token nunca expirava. }
+  procedure ClaimOk(AOk: Boolean; const AName: string);
+  begin
+    if not AOk then
+      raise ECWTMalformed.CreateFmt('Malformed CWT payload: invalid value for claim "%s"', [AName]);
+  end;
+
 begin
   Result := nil;
   if Length(Token) < 8 then
@@ -1562,13 +1586,13 @@ begin
         // Integer key
         PayloadReader.ReadInt64(IntKey);
         case IntKey of
-          CWT_CLAIM_ISS: PayloadReader.ReadTextString(Result.Fiss);
-          CWT_CLAIM_SUB: PayloadReader.ReadTextString(Result.Fsub);
-          CWT_CLAIM_AUD: PayloadReader.ReadTextString(Result.Faud);
-          CWT_CLAIM_EXP: PayloadReader.ReadInt64(Result.Fexp);
-          CWT_CLAIM_NBF: PayloadReader.ReadInt64(Result.Fnbf);
-          CWT_CLAIM_IAT: PayloadReader.ReadInt64(Result.Fiat);
-          CWT_CLAIM_CTI: PayloadReader.ReadTextString(Result.Fcti);
+          CWT_CLAIM_ISS: ClaimOk(PayloadReader.ReadTextString(Result.Fiss), 'iss');
+          CWT_CLAIM_SUB: ClaimOk(PayloadReader.ReadTextString(Result.Fsub), 'sub');
+          CWT_CLAIM_AUD: ClaimOk(PayloadReader.ReadTextString(Result.Faud), 'aud');
+          CWT_CLAIM_EXP: ClaimOk(PayloadReader.ReadInt64(Result.Fexp), 'exp');
+          CWT_CLAIM_NBF: ClaimOk(PayloadReader.ReadInt64(Result.Fnbf), 'nbf');
+          CWT_CLAIM_IAT: ClaimOk(PayloadReader.ReadInt64(Result.Fiat), 'iat');
+          CWT_CLAIM_CTI: ClaimOk(PayloadReader.ReadTextString(Result.Fcti), 'cti');
         else
           if PayloadReader.ReadVariant(VariantVal) then
             Result.FCustomValues.KeyData[IntToStr(IntKey)] := VariantVal;
@@ -1579,29 +1603,29 @@ begin
         // Text string key
         PayloadReader.ReadTextString(KeyStr);
         if SameText(KeyStr, 'iss') then
-          PayloadReader.ReadTextString(Result.Fiss)
+          ClaimOk(PayloadReader.ReadTextString(Result.Fiss), 'iss')
         else if SameText(KeyStr, 'sub') or SameText(KeyStr, 'user') then
-          PayloadReader.ReadTextString(Result.Fsub)
+          ClaimOk(PayloadReader.ReadTextString(Result.Fsub), 'sub')
         else if SameText(KeyStr, 'aud') then
-          PayloadReader.ReadTextString(Result.Faud)
+          ClaimOk(PayloadReader.ReadTextString(Result.Faud), 'aud')
         else if SameText(KeyStr, 'exp') then
-          PayloadReader.ReadInt64(Result.Fexp)
+          ClaimOk(PayloadReader.ReadInt64(Result.Fexp), 'exp')
         else if SameText(KeyStr, 'iat') then
-          PayloadReader.ReadInt64(Result.Fiat)
+          ClaimOk(PayloadReader.ReadInt64(Result.Fiat), 'iat')
         else if SameText(KeyStr, 'nbf') then
-          PayloadReader.ReadInt64(Result.Fnbf)
+          ClaimOk(PayloadReader.ReadInt64(Result.Fnbf), 'nbf')
         else if SameText(KeyStr, 'cti') then
-          PayloadReader.ReadTextString(Result.Fcti)
+          ClaimOk(PayloadReader.ReadTextString(Result.Fcti), 'cti')
         else if SameText(KeyStr, 'role') then
         begin
-          PayloadReader.ReadTextString(Result.Frole);
+          ClaimOk(PayloadReader.ReadTextString(Result.Frole), 'role');
           if Result.FRoles.IndexOf(Result.Frole) < 0 then
             Result.FRoles.Add(Result.Frole);
         end
         else if SameText(KeyStr, 'org_id') or SameText(KeyStr, 'orgId') then
-          PayloadReader.ReadInt64(Result.Forg_id)
+          ClaimOk(PayloadReader.ReadInt64(Result.Forg_id), 'org_id')
         else if SameText(KeyStr, 'ent_id') or SameText(KeyStr, 'entId') or SameText(KeyStr, 'empresa_id') then
-          PayloadReader.ReadInt64(Result.Fent_id)
+          ClaimOk(PayloadReader.ReadInt64(Result.Fent_id), 'ent_id')
         else if SameText(KeyStr, 'roles') then
         begin
           if (PayloadReader.PeekByte shr 5) = 4 then
@@ -1609,7 +1633,7 @@ begin
             PayloadReader.ReadArrayHeader(ItemCount);
             for J := 1 to ItemCount do
             begin
-              PayloadReader.ReadTextString(StrVal);
+              ClaimOk(PayloadReader.ReadTextString(StrVal), 'roles');
               if Result.FRoles.IndexOf(StrVal) < 0 then
                 Result.FRoles.Add(StrVal);
             end;
@@ -1624,7 +1648,7 @@ begin
             PayloadReader.ReadArrayHeader(ItemCount);
             for J := 1 to ItemCount do
             begin
-              PayloadReader.ReadTextString(StrVal);
+              ClaimOk(PayloadReader.ReadTextString(StrVal), 'permissions');
               if Result.FPermissions.IndexOf(StrVal) < 0 then
                 Result.FPermissions.Add(StrVal);
             end;
