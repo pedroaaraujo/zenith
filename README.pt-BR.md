@@ -46,7 +46,7 @@ Zenith/
 │   ├── Zenith.Messages.pas    # Mensagens de erro e internacionalização RFC 9457 (i18n)
 │   ├── Zenith.Core.pas        # Pipeline de tratamento de exceções e middlewares
 │   ├── Zenith.Constants.pas   # MIME types canônicos, status codes e cabeçalhos HTTP
-│   ├── Zenith.Consts.pas      # Constantes HTTP legadas (mantidas por compatibilidade; prefira Zenith.Constants)
+│   ├── Zenith.Consts.pas      # Constantes HTTP legadas (DEPRECATED, apenas compatibilidade; use Zenith.Constants)
 │   ├── Zenith.Types.pas       # Tipos base e formatador RFC 9457 (TJsonError)
 │   ├── Zenith.Exceptions.pas  # Hierarquia de exceções semânticas HTTP
 │   ├── Zenith.Auth.JWT.pas    # Criação e validação de tokens JWT
