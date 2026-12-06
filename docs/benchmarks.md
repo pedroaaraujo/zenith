@@ -69,7 +69,7 @@ Windows), e é incompatível com `heaptrc` (o CI de vazamentos compila sem `cmem
 > **Estado:** a mudança está em `src/deltamodel` (repositório próprio). Foi commitada no
 > submódulo na branch local `claude/json-serializacao` (commit `021311f`), **sem** atualizar o
 > ponteiro do submódulo no Zenith nem publicar no repositório do DeltaModel. Para reaplicar em
-> outro checkout: `git -C src/deltamodel am ../../docs/patches/deltamodel-serializacao-json.patch`
+> outro checkout: `git -C src/deltamodel am --keep-cr ../../docs/patches/deltamodel-serializacao-json.patch`
 > (o patch é um `format-patch`). Os CSVs `*-otimizado.csv` foram gerados com a mudança aplicada;
 > `*-baseline.csv` sem ela.
 
