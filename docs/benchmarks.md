@@ -66,12 +66,12 @@ Windows), e é incompatível com `heaptrc` (o CI de vazamentos compila sem `cmem
 
 ## Otimização da serialização JSON (DeltaModel)
 
-> **Estado:** a mudança está em `src/deltamodel` (repositório próprio). Ela é entregue como
-> patch em [`docs/patches/deltamodel-serializacao-json.patch`](patches/deltamodel-serializacao-json.patch)
-> (aplicar com `git -C src/deltamodel apply ../../docs/patches/deltamodel-serializacao-json.patch`)
-> e **ainda não foi commitada no submódulo**. Os CSVs `*-otimizado.csv` foram gerados com o patch
-> aplicado; `*-baseline.csv` sem ele. Os testes novos (`test_json_format_runner.lpr`) só existem
-> no submódulo depois de aplicar o patch.
+> **Estado:** a mudança está em `src/deltamodel` (repositório próprio). Foi commitada no
+> submódulo na branch local `claude/json-serializacao` (commit `021311f`), **sem** atualizar o
+> ponteiro do submódulo no Zenith nem publicar no repositório do DeltaModel. Para reaplicar em
+> outro checkout: `git -C src/deltamodel am ../../docs/patches/deltamodel-serializacao-json.patch`
+> (o patch é um `format-patch`). Os CSVs `*-otimizado.csv` foram gerados com a mudança aplicada;
+> `*-baseline.csv` sem ela.
 
 Perfil do `/items` (callgrind): ~51% do handler era construir/liberar os modelos e ~38%
 serializar; dentro da serialização, `AppendFloat` e `AppendString` pesavam ~26% cada. Em
