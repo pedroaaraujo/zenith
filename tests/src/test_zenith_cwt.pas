@@ -54,6 +54,7 @@ type
     procedure TestHugeDeclaredCountsFailFast;
     procedure TestDeepNestingFailsSafely;
     procedure TestInvalidBase64StringRejected;
+    procedure TestRawTokenEndingInWhitespaceByteViaStringOverload;
   end;
 
 implementation
@@ -411,6 +412,30 @@ begin
   Deep := Deep + Head(0, 1);
   AssertRejectsFast('aninhamento de 5000 níveis',
     Forge(ProtAlg(-7), Head(5, 0), Head(5, 2) + IntCbor(4) + IntCbor(NowUnix + 600) + TStr('x') + Deep));
+end;
+
+procedure TTestZenithCwt.TestRawTokenEndingInWhitespaceByteViaStringOverload;
+{ Regressão: StringToTokenBytes aplicava Trim antes de reconhecer o binário cru;
+  assinatura terminada em $20/$09/$0A/$0D era truncada (falha intermitente). }
+var
+  Exp: Int64;
+  Tok: RawByteString;
+  V: TCWTPayload;
+  Found: Integer;
+begin
+  Found := 0;
+  for Exp := NowUnix + 600 to NowUnix + 600 + 3000 do
+  begin
+    Tok := ValidToken(Exp);
+    if not (Byte(Tok[Length(Tok)]) in [$20, $09, $0A, $0D]) then
+      Continue;
+    Inc(Found);
+    V := TCWT.ValidateToken(string(Tok));
+    V.Free;
+    if Found >= 5 then
+      Break;
+  end;
+  AssertTrue('encontrou tokens com assinatura terminada em branco', Found >= 3);
 end;
 
 procedure TTestZenithCwt.TestInvalidBase64StringRejected;

@@ -246,16 +246,18 @@ var
   I: Integer;
   IsHex: Boolean;
 begin
-  S := Trim(AStr);
-  if S.IsEmpty then Exit(nil);
-
-  // 1. Raw binary check (CBOR Array $84 or COSE Tag $D2, $D8)
-  if (Length(S) >= 4) and (Byte(S[1]) in [$84, $D2, $D8]) then
+  // 1. Binário cru (CBOR array $84 ou tag COSE $D2/$D8). Verificado ANTES do
+  // Trim: o último byte da assinatura pode ser $20/$09/$0A/$0D e não pode ser
+  // cortado (token truncado era rejeitado de forma intermitente).
+  if (Length(AStr) >= 4) and (Byte(AStr[1]) in [$84, $D2, $D8]) then
   begin
-    SetLength(Result, Length(S));
-    Move(S[1], Result[0], Length(S));
+    SetLength(Result, Length(AStr));
+    Move(AStr[1], Result[0], Length(AStr));
     Exit;
   end;
+
+  S := Trim(AStr);
+  if S.IsEmpty then Exit(nil);
 
   // 2. Hex check
   if (Length(S) >= 8) and ((Length(S) mod 2) = 0) then
@@ -1585,18 +1587,16 @@ begin
       begin
         // Integer key
         PayloadReader.ReadInt64(IntKey);
-        case IntKey of
-          CWT_CLAIM_ISS: ClaimOk(PayloadReader.ReadTextString(Result.Fiss), 'iss');
-          CWT_CLAIM_SUB: ClaimOk(PayloadReader.ReadTextString(Result.Fsub), 'sub');
-          CWT_CLAIM_AUD: ClaimOk(PayloadReader.ReadTextString(Result.Faud), 'aud');
-          CWT_CLAIM_EXP: ClaimOk(PayloadReader.ReadInt64(Result.Fexp), 'exp');
-          CWT_CLAIM_NBF: ClaimOk(PayloadReader.ReadInt64(Result.Fnbf), 'nbf');
-          CWT_CLAIM_IAT: ClaimOk(PayloadReader.ReadInt64(Result.Fiat), 'iat');
-          CWT_CLAIM_CTI: ClaimOk(PayloadReader.ReadTextString(Result.Fcti), 'cti');
-        else
-          if PayloadReader.ReadVariant(VariantVal) then
-            Result.FCustomValues.KeyData[IntToStr(IntKey)] := VariantVal;
-        end;
+        // if/else (e não case): em x86 de 32 bits 'case' não aceita Int64
+        if IntKey = CWT_CLAIM_ISS then ClaimOk(PayloadReader.ReadTextString(Result.Fiss), 'iss')
+        else if IntKey = CWT_CLAIM_SUB then ClaimOk(PayloadReader.ReadTextString(Result.Fsub), 'sub')
+        else if IntKey = CWT_CLAIM_AUD then ClaimOk(PayloadReader.ReadTextString(Result.Faud), 'aud')
+        else if IntKey = CWT_CLAIM_EXP then ClaimOk(PayloadReader.ReadInt64(Result.Fexp), 'exp')
+        else if IntKey = CWT_CLAIM_NBF then ClaimOk(PayloadReader.ReadInt64(Result.Fnbf), 'nbf')
+        else if IntKey = CWT_CLAIM_IAT then ClaimOk(PayloadReader.ReadInt64(Result.Fiat), 'iat')
+        else if IntKey = CWT_CLAIM_CTI then ClaimOk(PayloadReader.ReadTextString(Result.Fcti), 'cti')
+        else if PayloadReader.ReadVariant(VariantVal) then
+          Result.FCustomValues.KeyData[IntToStr(IntKey)] := VariantVal;
       end
       else if Major = 3 then
       begin
