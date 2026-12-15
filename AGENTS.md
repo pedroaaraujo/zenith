@@ -23,3 +23,4 @@ Projeto Free Pascal/Lazarus. Fontes principais em `src`, exemplos em `demo`.
   com `IDeltaConnection` emprestada de `TDeltaConnectionPool` precisa de `Commit` explícito.
 - Benchmarks: `bench/run.sh` (`MEMMGR=cmem` usa malloc da libc; ver `docs/benchmarks.md`). Compare só números da mesma execução.
 - Testes (o runner de segurança inclui `test_zenith_jwt.pas`; o CI roda os três com `-gh -gl` e falha em vazamentos): `tests/src/test_security_runner.lpr`, `tests/src/test_sse_runner.lpr` e `tests/src/test_zenith_runner.lpr`.
+- Releases: `.github/workflows/release.yml` publica o pacote completo (com submódulos) ao enviar uma tag `vX.Y.Z` (ou via Actions > Release). Exige commit na `main` com CI verde; não crie releases à mão com zips sem submódulos.
