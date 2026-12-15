@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, custhttpapp, HTTPDefs, DeltaValidator, fpjson,
-  Zenith.Exceptions, Zenith.MergePatch, Zenith.Log, Zenith.Consts, Zenith.Types, Zenith.Env, Zenith.Messages;
+  Zenith.Exceptions, Zenith.MergePatch, Zenith.Log, Zenith.Constants, Zenith.Types, Zenith.Env, Zenith.Messages;
 
 procedure ConfigureApplication(App: TCustomHTTPApplication);
 
@@ -21,33 +21,33 @@ var
   QueryStart: SizeInt;
   UseZenithProblemJson: Boolean;
 begin
-  AResp.ContentType := 'application/problem+json; charset=utf-8';
+  AResp.ContentType := MIME_APPLICATION_PROBLEM_JSON_UTF8;
   AResp.Contents.Clear;
   Error := 'server-error';
   Title := TitleInternalServerError;
   Detail := DetailInternalServerError;
-  AResp.Code := StatusInternalServerError;
+  AResp.Code := HTTP_STATUS_INTERNAL_SERVER_ERROR;
   UseZenithProblemJson := False;
 
   CallStack := '';
 
   if (E is EDeltaValidation) or (E is EValidation) then
   begin
-    AResp.Code := StatusBadRequest;
+    AResp.Code := HTTP_STATUS_BAD_REQUEST;
     Error := 'validation-error';
     Title := TitleValidationError;
     Detail := E.Message;
   end
   else if E is EMissingRequiredField then
   begin
-    AResp.Code := StatusBadRequest;
+    AResp.Code := HTTP_STATUS_BAD_REQUEST;
     Error := 'missing-required-field';
     Title := TitleMissingRequiredField;
     Detail := E.Message;
   end
   else if E is EUnauthorized then
   begin
-    AResp.Code := StatusUnauthorized;
+    AResp.Code := HTTP_STATUS_UNAUTHORIZED;
     Error := 'unauthorized';
     Title := TitleUnauthorized;
     if not E.Message.IsEmpty then
@@ -57,7 +57,7 @@ begin
   end
   else if E is EForbidden then
   begin
-    AResp.Code := StatusForbidden;
+    AResp.Code := HTTP_STATUS_FORBIDDEN;
     Error := 'forbidden';
     Title := TitleForbidden;
     if not E.Message.IsEmpty then
@@ -67,7 +67,7 @@ begin
   end
   else if (E is EResourceNotFound) or (E is ENotFound) then
   begin
-    AResp.Code := StatusNotFound;
+    AResp.Code := HTTP_STATUS_NOT_FOUND;
     Error := 'not-found';
     Title := TitleNotFound;
     if not E.Message.IsEmpty then
@@ -77,7 +77,7 @@ begin
   end
   else if E is ETooManyRequests then
   begin
-    AResp.Code := StatusTooManyRequests;
+    AResp.Code := HTTP_STATUS_TOO_MANY_REQUESTS;
     Error := 'too-many-requests';
     Title := TitleTooManyRequests;
     if not E.Message.IsEmpty then
@@ -87,7 +87,7 @@ begin
   end
   else if E is EConflict then
   begin
-    AResp.Code := StatusConflict;
+    AResp.Code := HTTP_STATUS_CONFLICT;
     Error := 'conflict';
     Title := TitleConflict;
     if not E.Message.IsEmpty then
@@ -97,28 +97,28 @@ begin
   end
   else if E is EBadRequest then
   begin
-    AResp.Code := StatusBadRequest;
+    AResp.Code := HTTP_STATUS_BAD_REQUEST;
     Error := 'bad-request';
     Title := TitleBadRequest;
     Detail := E.Message;
   end
   else if E is EUnprocessableEntity then
   begin
-    AResp.Code := StatusUnprocessableEntity;
+    AResp.Code := HTTP_STATUS_UNPROCESSABLE_ENTITY;
     Error := 'unprocessable-entity';
     Title := TitleUnprocessableEntity;
     Detail := E.Message;
   end
   else if E is EUnsupportedMediaType then
   begin
-    AResp.Code := StatusUnsupportedMediaType;
+    AResp.Code := HTTP_STATUS_UNSUPPORTED_MEDIA_TYPE;
     Error := 'unsupported-media-type';
     Title := 'Unsupported Media Type';
     Detail := E.Message;
   end
   else if E is EServerError then
   begin
-    AResp.Code := StatusInternalServerError;
+    AResp.Code := HTTP_STATUS_INTERNAL_SERVER_ERROR;
 
     if GetEnvBool('ZENITH_ENABLE_DEBUG_INFO', False) then
     begin
@@ -144,7 +144,7 @@ begin
   end
   else if E is HTTPException then
   begin
-    AResp.Code := StatusBadRequest;
+    AResp.Code := HTTP_STATUS_BAD_REQUEST;
     Error := 'bad-request';
     Title := TitleBadRequest;
     Detail := E.Message;
@@ -152,7 +152,7 @@ begin
   else if E is EZenithException then
   begin
     AResp.Code := EZenithException(E).StatusCode;
-    AResp.ContentType := 'application/problem+json; charset=utf-8';
+    AResp.ContentType := MIME_APPLICATION_PROBLEM_JSON_UTF8;
     AResp.Content := EZenithException(E).ToProblemJson;
     UseZenithProblemJson := True;
   end;

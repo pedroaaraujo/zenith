@@ -34,6 +34,18 @@ jobs:
           fpc -B -Mobjfpc -Sh -Fusrc -Fusrc/deltamodel/src -Fusrc/deltamodel/src/orm -Fusrc/deltamodel/src/orm/dialects -Fusrc/deltamodel/src/orm/drivers -Fusrc/swagger4laz -FE/tmp/zenith-ci -FU/tmp/zenith-ci tests/src/test_zenith_runner.lpr
           /tmp/zenith-ci/test_zenith_runner -a --format=plain
 
+      - name: Detectar vazamentos de memória (heaptrc)
+        run: |
+          mkdir -p /tmp/zenith-heap
+          for r in security sse zenith; do
+            fpc -B -Mobjfpc -Sh -gh -gl -Fusrc -Fusrc/deltamodel/src -Fusrc/deltamodel/src/orm -Fusrc/deltamodel/src/orm/dialects -Fusrc/deltamodel/src/orm/drivers -Fusrc/swagger4laz -FE/tmp/zenith-heap -FU/tmp/zenith-heap tests/src/test_${r}_runner.lpr
+            /tmp/zenith-heap/test_${r}_runner -a --format=plain > /tmp/zenith-heap/${r}.log 2>&1 || { cat /tmp/zenith-heap/${r}.log; exit 1; }
+            if grep -q "unfreed memory blocks" /tmp/zenith-heap/${r}.log; then
+              grep -A40 "Heap dump" /tmp/zenith-heap/${r}.log
+              echo "Vazamento detectado em test_${r}_runner"; exit 1
+            fi
+          done
+
       - name: Run Swagger4Laz and DeltaModel unit suites
         run: |
           mkdir -p /tmp/zenith-ci
@@ -55,6 +67,29 @@ jobs:
           fpc -B -Mobjfpc -Sh -Fusrc -Fusrc/deltamodel/src -Fusrc/deltamodel/src/orm -Fusrc/deltamodel/src/orm/dialects -Fusrc/deltamodel/src/orm/drivers -Fusrc/swagger4laz -FE/tmp/zenith-ci -FU/tmp/zenith-ci demo/01-order-management/order_management.lpr
           fpc -B -Mobjfpc -Sh -Fusrc -Fusrc/deltamodel/src -Fusrc/deltamodel/src/orm -Fusrc/deltamodel/src/orm/dialects -Fusrc/deltamodel/src/orm/drivers -Fusrc/swagger4laz -FE/tmp/zenith-ci -FU/tmp/zenith-ci demo/03-websocket/websocket_demo.lpr
           fpc -B -Mobjfpc -Sh -Fusrc -Fusrc/deltamodel/src -Fusrc/deltamodel/src/orm -Fusrc/deltamodel/src/orm/dialects -Fusrc/deltamodel/src/orm/drivers -Fusrc/swagger4laz -FE/tmp/zenith-ci -FU/tmp/zenith-ci demo/04-rms-starter/rms_starter.lpr
+
+  zenith-windows:
+    name: Zenith (Windows x86_64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Lazarus/FPC
+        uses: gcarreno/setup-lazarus@v3
+        with:
+          lazarus-version: stable
+
+      - name: Run Security and SSE suites
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/zenith-win"
+          for r in security sse; do
+            fpc -B -Mobjfpc -Sh -Fusrc -Fusrc/deltamodel/src -Fusrc/deltamodel/src/orm -Fusrc/deltamodel/src/orm/dialects -Fusrc/deltamodel/src/orm/drivers -Fusrc/swagger4laz -FE"$RUNNER_TEMP/zenith-win" -FU"$RUNNER_TEMP/zenith-win" tests/src/test_${r}_runner.lpr
+            "$RUNNER_TEMP/zenith-win/test_${r}_runner.exe" -a --format=plain
+          done
 
   deltamodel-podman-matrix:
     name: DeltaModel DB Integration Matrix

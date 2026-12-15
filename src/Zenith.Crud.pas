@@ -9,7 +9,7 @@ interface
 uses
   Classes, SysUtils, HTTPDefs, TypInfo,
   swagger4laz,
-  Zenith.App, Zenith.Consts, Zenith.Exceptions, Zenith.Messages,
+  Zenith.App, Zenith.Constants, Zenith.Exceptions, Zenith.Messages,
   Zenith.Security, Zenith.Crud.Interceptor,
   DeltaModel, DeltaModel.Fields, DeltaModel.Metadata,
   DeltaModel.ORM.Interfaces, DeltaModel.ORM.Pool, DeltaModel.ORM.Persister,
@@ -447,7 +447,7 @@ begin
         MemStream := TMemoryStream.Create;
         Query.StreamJsonTo(MemStream, 500);
         MemStream.Position := 0;
-        AResponse.Code := StatusOK;
+        AResponse.Code := HTTP_STATUS_OK;
         AResponse.ContentType := 'application/json; charset=utf-8';
         AResponse.ContentStream := MemStream;
         AResponse.FreeContentStream := True;
@@ -462,7 +462,7 @@ begin
 
       List := Query.All;
       try
-        AResponse.Code := StatusOK;
+        AResponse.Code := HTTP_STATUS_OK;
         AResponse.ContentType := 'application/json; charset=utf-8';
         AResponse.Content := List.ToJson;
       finally
@@ -506,7 +506,7 @@ begin
       try
         if Item = nil then
           raise EResourceNotFound.Create(TitleNotFound);
-        AResponse.Code := StatusOK;
+        AResponse.Code := HTTP_STATUS_OK;
         AResponse.ContentType := 'application/json; charset=utf-8';
         AResponse.Content := Item.ToJson;
       finally
@@ -549,7 +549,7 @@ begin
       try
         if not Query.Insert(Item) then
           raise EServerError.Create(MsgCrudCouldNotInsert);
-        AResponse.Code := StatusCreated;
+        AResponse.Code := HTTP_STATUS_CREATED;
         AResponse.ContentType := 'application/json; charset=utf-8';
         AResponse.Content := Item.ToJson;
 
@@ -621,7 +621,7 @@ begin
           if not Query.Update(ExistingItem) then
             raise EServerError.Create(MsgCrudCouldNotUpdate);
 
-          AResponse.Code := StatusOK;
+          AResponse.Code := HTTP_STATUS_OK;
           AResponse.ContentType := 'application/json; charset=utf-8';
           AResponse.Content := ExistingItem.ToJson;
 
@@ -679,7 +679,7 @@ begin
         if not TDeltaPersister.Delete(Lease, ExistingItem) then
           raise EResourceNotFound.Create(TitleNotFound);
 
-        AResponse.Code := StatusNoContent;
+        AResponse.Code := HTTP_STATUS_NO_CONTENT;
 
         ExecuteAfterDelete(SecCtx, ARequest, IdVal, AResponse);
         { O pool faz rollback de transações pendentes ao devolver a conexão:
@@ -739,8 +739,8 @@ begin
     .AddQueryParam('page', False, 'integer', '1', MsgCrudParamPage)
     .AddQueryParam('page_size', False, 'integer', '50', MsgCrudParamPageSize)
     .AddQueryParam('sort', False, 'string', '', MsgCrudParamSort)
-    .AddResponseRefArray(StatusOK, ModelName, MsgCrudResponseListOK)
-    .AddResponse(StatusBadRequest, MsgCrudResponseBadRequest);
+    .AddResponseRefArray(HTTP_STATUS_OK, ModelName, MsgCrudResponseListOK)
+    .AddResponse(HTTP_STATUS_BAD_REQUEST, MsgCrudResponseBadRequest);
 
   // 2. GET /base/:id
   RouteGet := Router
@@ -748,8 +748,8 @@ begin
     .AddTag(FTag)
     .SetSummary(MsgCrudSummaryGetById(FTag))
     .AddPathParam('id', True, 'integer', '1', MsgCrudParamId)
-    .AddResponseRef(StatusOK, ModelName, MsgCrudResponseGetOK)
-    .AddResponse(StatusNotFound, TitleNotFound);
+    .AddResponseRef(HTTP_STATUS_OK, ModelName, MsgCrudResponseGetOK)
+    .AddResponse(HTTP_STATUS_NOT_FOUND, TitleNotFound);
 
   // 3. POST /base
   RoutePost := Router
@@ -757,9 +757,9 @@ begin
     .AddTag(FTag)
     .SetSummary(MsgCrudSummaryCreate(FTag))
     .SetBodyContentRef(ModelName, True, 'application/json', MsgCrudPayload)
-    .AddResponseRef(StatusCreated, ModelName, MsgCrudResponseCreated)
-    .AddResponse(StatusBadRequest, MsgCrudResponseInvalidPayload)
-    .AddResponse(StatusUnprocessableEntity, MsgCrudResponseValidation);
+    .AddResponseRef(HTTP_STATUS_CREATED, ModelName, MsgCrudResponseCreated)
+    .AddResponse(HTTP_STATUS_BAD_REQUEST, MsgCrudResponseInvalidPayload)
+    .AddResponse(HTTP_STATUS_UNPROCESSABLE_ENTITY, MsgCrudResponseValidation);
 
   // 4. PUT /base/:id
   RoutePut := Router
@@ -768,10 +768,10 @@ begin
     .SetSummary(MsgCrudSummaryUpdate(FTag))
     .AddPathParam('id', True, 'integer', '1', MsgCrudParamId)
     .SetBodyContentRef(ModelName, True, 'application/json', MsgCrudPayload)
-    .AddResponseRef(StatusOK, ModelName, MsgCrudResponseUpdated)
-    .AddResponse(StatusBadRequest, MsgCrudResponseInvalidPayload)
-    .AddResponse(StatusNotFound, TitleNotFound)
-    .AddResponse(StatusUnprocessableEntity, MsgCrudResponseValidation);
+    .AddResponseRef(HTTP_STATUS_OK, ModelName, MsgCrudResponseUpdated)
+    .AddResponse(HTTP_STATUS_BAD_REQUEST, MsgCrudResponseInvalidPayload)
+    .AddResponse(HTTP_STATUS_NOT_FOUND, TitleNotFound)
+    .AddResponse(HTTP_STATUS_UNPROCESSABLE_ENTITY, MsgCrudResponseValidation);
 
   // 5. DELETE /base/:id
   RouteDel := Router
@@ -779,30 +779,30 @@ begin
     .AddTag(FTag)
     .SetSummary(MsgCrudSummaryDelete(FTag))
     .AddPathParam('id', True, 'integer', '1', MsgCrudParamId)
-    .AddResponse(StatusNoContent, MsgCrudResponseDeleted)
-    .AddResponse(StatusNotFound, TitleNotFound);
+    .AddResponse(HTTP_STATUS_NO_CONTENT, MsgCrudResponseDeleted)
+    .AddResponse(HTTP_STATUS_NOT_FOUND, TitleNotFound);
 
   if IsAuthEnabled then
   begin
     RouteList.SetSecurityBearer
-      .AddResponse(StatusUnauthorized, MsgCrudResponseUnauthorized)
-      .AddResponse(StatusForbidden, MsgCrudResponseForbidden);
+      .AddResponse(HTTP_STATUS_UNAUTHORIZED, MsgCrudResponseUnauthorized)
+      .AddResponse(HTTP_STATUS_FORBIDDEN, MsgCrudResponseForbidden);
 
     RouteGet.SetSecurityBearer
-      .AddResponse(StatusUnauthorized, MsgCrudResponseUnauthorized)
-      .AddResponse(StatusForbidden, MsgCrudResponseForbidden);
+      .AddResponse(HTTP_STATUS_UNAUTHORIZED, MsgCrudResponseUnauthorized)
+      .AddResponse(HTTP_STATUS_FORBIDDEN, MsgCrudResponseForbidden);
 
     RoutePost.SetSecurityBearer
-      .AddResponse(StatusUnauthorized, MsgCrudResponseUnauthorized)
-      .AddResponse(StatusForbidden, MsgCrudResponseForbidden);
+      .AddResponse(HTTP_STATUS_UNAUTHORIZED, MsgCrudResponseUnauthorized)
+      .AddResponse(HTTP_STATUS_FORBIDDEN, MsgCrudResponseForbidden);
 
     RoutePut.SetSecurityBearer
-      .AddResponse(StatusUnauthorized, MsgCrudResponseUnauthorized)
-      .AddResponse(StatusForbidden, MsgCrudResponseForbidden);
+      .AddResponse(HTTP_STATUS_UNAUTHORIZED, MsgCrudResponseUnauthorized)
+      .AddResponse(HTTP_STATUS_FORBIDDEN, MsgCrudResponseForbidden);
 
     RouteDel.SetSecurityBearer
-      .AddResponse(StatusUnauthorized, MsgCrudResponseUnauthorized)
-      .AddResponse(StatusForbidden, MsgCrudResponseForbidden);
+      .AddResponse(HTTP_STATUS_UNAUTHORIZED, MsgCrudResponseUnauthorized)
+      .AddResponse(HTTP_STATUS_FORBIDDEN, MsgCrudResponseForbidden);
   end;
 end;
 

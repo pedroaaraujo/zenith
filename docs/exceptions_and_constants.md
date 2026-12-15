@@ -49,6 +49,27 @@ Incluem suporte a autenticação, cache condicional, idempotência, SSE, compres
 
 ---
 
+### 1.4 Migração a partir de `Zenith.Consts` (deprecated)
+
+`Zenith.Consts` permanece apenas como camada de compatibilidade: os valores são os
+mesmos, mas os símbolos com equivalente estão marcados como `deprecated`.
+
+| `Zenith.Consts` | `Zenith.Constants` |
+|---|---|
+| `StatusXxx` (ex.: `StatusNotFound`) | `HTTP_STATUS_XXX` (ex.: `HTTP_STATUS_NOT_FOUND`) ou `THttpStatus.Xxx` |
+| `ApplicationJson` | `MIME_APPLICATION_JSON_UTF8` |
+| `ApplicationProblemJson` | `MIME_APPLICATION_PROBLEM_JSON_UTF8` |
+| `TextPlain`, `TextHtml`, `TextCsv`, `ApplicationXml` … | `MIME_TEXT_PLAIN`, `MIME_TEXT_HTML`, `MIME_TEXT_CSV`, `MIME_APPLICATION_XML` … |
+
+> **Atenção ao charset:** `ApplicationJson` e `ApplicationProblemJson` da unit antiga já
+> incluem `; charset=utf-8`. Os `MIME_APPLICATION_JSON` / `MIME_APPLICATION_PROBLEM_JSON`
+> não incluem; use as variantes `_UTF8` para manter o mesmo `Content-Type`.
+
+Tipos de mídia sem equivalente em `Zenith.Constants` (imagens, fontes, áudio/vídeo, etc.)
+não estão marcados como `deprecated`; a lista está no comentário no topo de `Zenith.Consts.pas`.
+
+---
+
 ## 2. Hierarquia de Exceções HTTP — RFC 9457 (`Zenith.Exceptions`)
 
 A classe base `EZenithException` encapsula todos os membros canônicos da **RFC 9457 (Problem Details for HTTP APIs)**:

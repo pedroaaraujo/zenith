@@ -8,6 +8,7 @@ program zenith_bench;
 
 uses
   {$IFDEF UNIX}
+  {$IFDEF USE_CMEM}cmem,{$ENDIF}
   cthreads, cwstring,
   {$ENDIF}
   Classes, SysUtils, httpdefs, fphttpapp,

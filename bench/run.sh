@@ -2,17 +2,21 @@
 # Benchmark fpWeb puro x Zenith. Uso: bench/run.sh [saida_dir]
 # Requisitos: fpc, ab (ApacheBench), curl. Executa tudo em localhost.
 # Variáveis: ROUNDS (3), REQS (requisições por instância ab, 5000),
-#            PROCS (instâncias ab paralelas, 4), CONC (concorrência por ab, 16)
+#            PROCS (instâncias ab paralelas, 4), CONC (concorrência por ab, 16),
+#            WARMUP (requisições de aquecimento por endpoint, 8000),
+#            MEMMGR (fpc = gerenciador de memória padrão do FPC; cmem = malloc da libc,
+#            aplicado aos dois servidores; padrão fpc)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-${TMPDIR:-/tmp}/zenith-bench}"
-ROUNDS="${ROUNDS:-3}"; REQS="${REQS:-5000}"; PROCS="${PROCS:-4}"; CONC="${CONC:-16}"
+ROUNDS="${ROUNDS:-3}"; REQS="${REQS:-5000}"; PROCS="${PROCS:-4}"; CONC="${CONC:-16}"; WARMUP="${WARMUP:-8000}"; MEMMGR="${MEMMGR:-fpc}"
+MMDEF=(); [[ $MEMMGR == cmem ]] && MMDEF=(-dUSE_CMEM)
 mkdir -p "$OUT/fu" "$OUT/zu"
 
 echo "[build] fpWeb (somente units do FPC)"
-fpc -O2 -MObjFPC -Sh -FE"$OUT" -FU"$OUT/fu" "$ROOT/bench/fpweb/fpweb_bench.lpr" >/dev/null
+fpc -B -O2 -MObjFPC -Sh "${MMDEF[@]}" -FE"$OUT" -FU"$OUT/fu" "$ROOT/bench/fpweb/fpweb_bench.lpr" >/dev/null
 echo "[build] Zenith"
-fpc -O2 -MObjFPC -Sh -Fu"$ROOT/src" -Fu"$ROOT/src/deltamodel/src" \
+fpc -B -O2 -MObjFPC -Sh "${MMDEF[@]}" -Fu"$ROOT/src" -Fu"$ROOT/src/deltamodel/src" \
     -Fu"$ROOT/src/deltamodel/src/orm" -Fu"$ROOT/src/deltamodel/src/orm/dialects" -Fu"$ROOT/src/deltamodel/src/orm/drivers" \
     -Fu"$ROOT/src/swagger4laz" \
     -Fu"$ROOT/bench/zenith" -FE"$OUT" -FU"$OUT/zu" "$ROOT/bench/zenith/zenith_bench.lpr" >/dev/null
@@ -34,10 +38,15 @@ run_server() { # nome binario porta
   local pid=$!
   for _ in $(seq 50); do curl -sf "http://127.0.0.1:$port/plaintext" >/dev/null && break; sleep 0.1; done
   echo "$name idle_rss_kb=$(proc_kv $pid VmRSS) threads=$(proc_kv $pid Threads)" >> "$OUT/idle.txt"
+  # Aquecimento global: todos os endpoints, antes de qualquer medição, para que a
+  # ordem das rotas (e o pool de threads frio) não penalize o primeiro endpoint.
+  for ep in plaintext json items echo; do
+    local wextra=(); [[ $ep == echo ]] && wextra=(-p "$OUT/echo.json" -T application/json)
+    ab -q -n "$WARMUP" -c "$CONC" "${wextra[@]}" "http://127.0.0.1:$port/$ep" >/dev/null 2>&1 || true
+  done
   for ep in plaintext json items echo; do
     local url="http://127.0.0.1:$port/$ep" extra=()
     [[ $ep == echo ]] && extra=(-p "$OUT/echo.json" -T application/json)
-    ab -q -n 500 -c 8 "${extra[@]}" "$url" >/dev/null 2>&1 || true   # aquecimento
     for r in $(seq "$ROUNDS"); do
       local c0; c0=$(proc_cpu_ms $pid)
       local pids=()

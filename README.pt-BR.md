@@ -17,7 +17,7 @@
 
 ## 🚀 Principais Recursos
 
-- ⚡ **Alta Concorrência & Baixa Latência**: Servidor HTTP embutido com suporte nativo a multi-threading (`fphttpapp`), modo FastCGI (`fpfcgi`) e arquitetura Zero-DOM.
+- ⚡ **Alta Concorrência & Baixa Latência**: Servidor HTTP embutido com suporte nativo a multi-threading (`fphttpapp`), modo FastCGI (`fpfcgi`) e arquitetura Zero-DOM. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 - 📦 **Serialização Multi-Formato**: Codecs Zero-DOM para 5 formatos canônicos: JSON, CBOR (binário RFC 8949), BSON (binário v1.1), XML e CSV (RFC 4180).
 - 🚀 **Roteador CRUD Automático (`Zenith.Crud`)**: Registro em 1 linha de 5 endpoints REST completos (`GET`, `GET :id`, `POST`, `PUT :id`, `DELETE :id`) fortemente tipados com validação, pool de conexões e documentação OpenAPI.
 - 🌐 **Internacionalização (i18n) e Mensagens Configuráveis**: Suporte unificado a múltiplos idiomas (`en-US`, `pt-BR`, `es-ES`) via `Zenith.Messages`, `DeltaModel.Messages` e `Swagger4Laz` (`ZENITH_LOCALE`, `SetZenithLocale`).
@@ -46,7 +46,7 @@ Zenith/
 │   ├── Zenith.Messages.pas    # Mensagens de erro e internacionalização RFC 9457 (i18n)
 │   ├── Zenith.Core.pas        # Pipeline de tratamento de exceções e middlewares
 │   ├── Zenith.Constants.pas   # MIME types canônicos, status codes e cabeçalhos HTTP
-│   ├── Zenith.Consts.pas      # Constantes HTTP legadas (mantidas por compatibilidade; prefira Zenith.Constants)
+│   ├── Zenith.Consts.pas      # Constantes HTTP legadas (DEPRECATED, apenas compatibilidade; use Zenith.Constants)
 │   ├── Zenith.Types.pas       # Tipos base e formatador RFC 9457 (TJsonError)
 │   ├── Zenith.Exceptions.pas  # Hierarquia de exceções semânticas HTTP
 │   ├── Zenith.Auth.JWT.pas    # Criação e validação de tokens JWT

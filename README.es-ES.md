@@ -17,7 +17,7 @@
 
 ## 🚀 Características Principales
 
-- ⚡ **Alta Concurrencia y Baja Latencia**: Servidor HTTP integrado con soporte nativo para múltiples subprocesos (`fphttpapp`), modo FastCGI (`fpfcgi`) y arquitectura de flujo de bytes Zero-DOM.
+- ⚡ **Alta Concurrencia y Baja Latencia**: Servidor HTTP integrado con soporte nativo para múltiples subprocesos (`fphttpapp`), modo FastCGI (`fpfcgi`) y arquitectura de flujo de bytes Zero-DOM. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 - 📦 **Serialización Multiformato**: Códecs Zero-DOM para 5 formatos canónicos: JSON, CBOR (binario RFC 8949), BSON (binario v1.1), XML y CSV (RFC 4180).
 - 🚀 **Enrutador CRUD Automático (`Zenith.Crud`)**: Registro en 1 sola línea de 5 endpoints REST completos (`GET`, `GET :id`, `POST`, `PUT :id`, `DELETE :id`) fuertemente tipados con validación, pool de conexiones y documentación OpenAPI.
 - 🌐 **Internacionalización (i18n) y Mensajes Configurables**: Soporte multilingüe unificado (`en-US`, `pt-BR`, `es-ES`) mediante `Zenith.Messages`, `DeltaModel.Messages` y `Swagger4Laz` (`ZENITH_LOCALE`, `SetZenithLocale`).
@@ -46,7 +46,7 @@ Zenith/
 │   ├── Zenith.Messages.pas    # Mensajes de error e internacionalización RFC 9457 (i18n)
 │   ├── Zenith.Core.pas        # Pipeline de middleware y despachador centralizado de excepciones
 │   ├── Zenith.Constants.pas   # Media types canónicos, códigos de estado y encabezados HTTP
-│   ├── Zenith.Consts.pas      # Constantes HTTP heredadas (compatibilidad; prefiera Zenith.Constants)
+│   ├── Zenith.Consts.pas      # Constantes HTTP heredadas (DEPRECATED, solo compatibilidad; use Zenith.Constants)
 │   ├── Zenith.Types.pas       # Tipos base y formateador JSON RFC 9457 (TJsonError)
 │   ├── Zenith.Exceptions.pas  # Jerarquía de excepciones semánticas HTTP
 │   ├── Zenith.Auth.JWT.pas    # Creación, firma y validación de tokens JWT
