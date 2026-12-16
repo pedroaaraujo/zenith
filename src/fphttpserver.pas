@@ -17,6 +17,8 @@ uses
 
 const
   ReadBufLen = 4096;
+  { Até este tamanho, o corpo da resposta segue na mesma escrita dos cabeçalhos }
+  JoinBodyLimit = 16 * 1024;
   { Limites padrão de leitura (sobrescrevíveis por propriedade ou variável de ambiente) }
   ZENITH_DEFAULT_MAX_BODY_SIZE = 10 * 1024 * 1024;   // ZENITH_MAX_BODY_SIZE (bytes)
   ZENITH_DEFAULT_MAX_HEADER_SIZE = 64 * 1024;        // ZENITH_MAX_HEADER_SIZE (bytes)
@@ -46,6 +48,9 @@ type
   TFPHTTPConnectionResponse = class(TResponse)
   private
     FConnection: TFPHTTPConnection;
+    FJoinHeaders: Boolean;
+    FPendingHeaders: RawByteString;
+    procedure WriteBody(const ABody; ASize: Int64);
   protected
     procedure DoSendHeaders(Headers: TStrings); override;
     procedure DoSendContent; override;
@@ -377,15 +382,48 @@ begin
   for I := 0 to Headers.Count - 1 do
     S := S + Headers[I] + #13#10;
   // Final empty line after headers
-  Connection.Socket.WriteBuffer(S[1], Length(S));
+  if FJoinHeaders then
+    FPendingHeaders := S
+  else
+    Connection.Socket.WriteBuffer(S[1], Length(S));
+end;
+
+{ Envia os cabeçalhos retidos junto com corpos pequenos, em uma única escrita. }
+procedure TFPHTTPConnectionResponse.WriteBody(const ABody; ASize: Int64);
+var
+  HeaderLen: SizeInt;
+begin
+  HeaderLen := Length(FPendingHeaders);
+  if (HeaderLen > 0) and (ASize > 0) and (ASize <= JoinBodyLimit) then
+  begin
+    SetLength(FPendingHeaders, HeaderLen + ASize);
+    Move(ABody, FPendingHeaders[HeaderLen + 1], ASize);
+    ASize := 0;
+  end;
+  if HeaderLen > 0 then
+    Connection.Socket.WriteBuffer(FPendingHeaders[1], Length(FPendingHeaders));
+  FPendingHeaders := '';
+  if ASize > 0 then
+    Connection.Socket.WriteBuffer(ABody, ASize);
 end;
 
 procedure TFPHTTPConnectionResponse.DoSendContent;
+var
+  Body: RawByteString;
 begin
-  if Assigned(ContentStream) then
-    Connection.Socket.CopyFrom(ContentStream, 0)
+  if ContentStream is TCustomMemoryStream then
+    WriteBody(TCustomMemoryStream(ContentStream).Memory^, ContentStream.Size)
+  else if Assigned(ContentStream) then
+  begin
+    WriteBody(Body, 0);
+    Connection.Socket.CopyFrom(ContentStream, 0);
+  end
   else
-    Contents.SaveToStream(Connection.Socket);
+  begin
+    { Uma escrita só: Contents.SaveToStream faz duas no socket por linha de texto. }
+    Body := Content;
+    WriteBody(Pointer(Body)^, Length(Body));
+  end;
 end;
 
 { TFPHTTPConnection }
@@ -493,7 +531,12 @@ begin
 end;
 
 procedure TFPHTTPConnection.SetupSocket;
+var
+  NoDelay: LongInt;
 begin
+  { Sem isto, o Nagle segura escritas pequenas à espera do ACK da anterior }
+  NoDelay := 1;
+  fpSetSockOpt(FSocket.Handle, IPPROTO_TCP, TCP_NODELAY, @NoDelay, SizeOf(NoDelay));
 {$if defined(FreeBSD) or defined(Linux)}
   FSocket.ReadFlags := MSG_NOSIGNAL;
   FSocket.WriteFlags := MSG_NOSIGNAL;
@@ -682,7 +725,10 @@ begin
         if Server.Active then
           Server.HandleRequest(Req, Resp);
         if Assigned(Resp) and (not Resp.ContentSent) then
+        begin
+          Resp.FJoinHeaders := True;
           Resp.SendContent;
+        end;
       finally
         FreeAndNil(Resp);
       end;
