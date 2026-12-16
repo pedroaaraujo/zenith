@@ -54,6 +54,7 @@ const
   WS_DEFAULT_MAX_FRAME_SIZE   = 1024 * 1024;      // 1 MB per frame
   WS_DEFAULT_MAX_MESSAGE_SIZE = 4 * 1024 * 1024;  // 4 MB per assembled message
   WS_MAX_CONTROL_PAYLOAD      = 125;              // RFC 6455 Section 5.5
+  WS_READ_BUFFER_SIZE         = 4096;             // Agrupa as leituras pequenas do socket
 
 type
   { Exceptions }
@@ -131,7 +132,9 @@ type
     class procedure ApplyMask(var AData: TBytes; const AMaskKey: array of Byte); overload; static;
     class procedure ApplyMask(AData: PByte; ALen: SizeInt; const AMaskKey: array of Byte); overload; static;
 
-    class function EncodeFrame(const AFrame: TZWebSocketFrame): TBytes; static;
+    class function EncodeFrame(const AFrame: TZWebSocketFrame): TBytes; overload; static;
+    { Usa AData como payload, no lugar de AFrame.Payload, para evitar cópias }
+    class function EncodeFrame(const AFrame: TZWebSocketFrame; AData: Pointer; ADataLen: SizeInt): TBytes; overload; static;
     class function DecodeFrame(
       AStream: TStream;
       out AFrame: TZWebSocketFrame;
@@ -208,6 +211,9 @@ type
     FInnerStream: TStream;
     FPreBuffer: RawByteString;
     FPrePos: SizeInt;
+    FReadBuf: array[0..WS_READ_BUFFER_SIZE - 1] of Byte;
+    FReadPos: SizeInt;
+    FReadLen: SizeInt;
     FOwnsInner: Boolean;
   public
     constructor Create(AInnerStream: TStream; const AInitialBuffer: RawByteString = ''; AOwnsInner: Boolean = False);
@@ -671,28 +677,26 @@ class procedure TZWebSocketFrameCodec.ApplyMask(AData: PByte; ALen: SizeInt; con
 var
   I: SizeInt;
   Mask32: UInt32;
-  P32: PUInt32;
-  Blocks: SizeInt;
+  Mask64: QWord;
+  P, PEnd: PByte;
 begin
   if (AData = nil) or (ALen <= 0) then
     Exit;
 
-  // Fast 32-bit word-aligned XOR loop (4 bytes per iteration)
-  Mask32 := UInt32(AMaskKey[0]) or
-            (UInt32(AMaskKey[1]) shl 8) or
-            (UInt32(AMaskKey[2]) shl 16) or
-            (UInt32(AMaskKey[3]) shl 24);
+  Move(AMaskKey[0], Mask32, SizeOf(Mask32));
+  Mask64 := (QWord(Mask32) shl 32) or Mask32;
 
-  Blocks := ALen div 4;
-  P32 := PUInt32(AData);
-  for I := 0 to Blocks - 1 do
+  // Laço principal: 8 bytes por vez
+  P := AData;
+  PEnd := AData + (ALen and not SizeInt(7));
+  while P < PEnd do
   begin
-    P32^ := P32^ xor Mask32;
-    Inc(P32);
+    PQWord(P)^ := PQWord(P)^ xor Mask64;
+    Inc(P, SizeOf(QWord));
   end;
 
-  // Remaining 0..3 tail bytes
-  for I := Blocks * 4 to ALen - 1 do
+  // Restante: 0..7 bytes
+  for I := ALen and not SizeInt(7) to ALen - 1 do
     AData[I] := AData[I] xor AMaskKey[I and 3];
 end;
 
@@ -703,6 +707,12 @@ begin
 end;
 
 class function TZWebSocketFrameCodec.EncodeFrame(const AFrame: TZWebSocketFrame): TBytes;
+begin
+  Result := EncodeFrame(AFrame, Pointer(AFrame.Payload), Length(AFrame.Payload));
+end;
+
+class function TZWebSocketFrameCodec.EncodeFrame(const AFrame: TZWebSocketFrame;
+  AData: Pointer; ADataLen: SizeInt): TBytes;
 var
   PayloadLen: QWord;
   HeaderLen: SizeInt;
@@ -711,7 +721,7 @@ var
   Len16: Word;
   Len64: QWord;
 begin
-  PayloadLen := QWord(Length(AFrame.Payload));
+  PayloadLen := QWord(ADataLen);
 
   if PayloadLen < 126 then
     HeaderLen := 2
@@ -770,7 +780,7 @@ begin
 
   if PayloadLen > 0 then
   begin
-    Move(AFrame.Payload[0], Result[PosIdx], SizeInt(PayloadLen));
+    Move(AData^, Result[PosIdx], SizeInt(PayloadLen));
     if AFrame.Masked then
       ApplyMask(@Result[PosIdx], SizeInt(PayloadLen), AFrame.MaskKey);
   end;
@@ -1214,6 +1224,29 @@ begin
       Exit;
   end;
 
+  { Cabeçalho, tamanho e máscara de um quadro são lidos em pedaços de 2 a 8 bytes:
+    uma leitura do socket atende a todos. }
+  if (FReadPos = FReadLen) and (Count - Result < WS_READ_BUFFER_SIZE) and Assigned(FInnerStream) then
+  begin
+    FReadPos := 0;
+    FReadLen := FInnerStream.Read(FReadBuf[0], WS_READ_BUFFER_SIZE);
+    if FReadLen <= 0 then
+    begin
+      FReadLen := 0;
+      Exit;
+    end;
+  end;
+  if FReadPos < FReadLen then
+  begin
+    ToCopy := Count - Result;
+    if ToCopy > FReadLen - FReadPos then
+      ToCopy := FReadLen - FReadPos;
+    Move(FReadBuf[FReadPos], P[Result], ToCopy);
+    Inc(FReadPos, ToCopy);
+    Inc(Result, ToCopy);
+    Exit;
+  end;
+
   if Assigned(FInnerStream) then
   begin
     FromInner := FInnerStream.Read(P[Result], Count - Result);
@@ -1307,8 +1340,14 @@ begin
     Exit;
 
   ShouldCompress := FDeflateEnabled and (ACompress or (Length(AText) >= FDeflateThreshold));
-  Frame := TZWebSocketFrameCodec.CreateTextFrame(AText, FIsClientMode, ShouldCompress, True);
-  SendFrameInternal(Frame);
+  if ShouldCompress then
+  begin
+    Frame := TZWebSocketFrameCodec.CreateTextFrame(AText, FIsClientMode, True, True);
+    SendFrameInternal(Frame);
+    Exit;
+  end;
+  Frame := TZWebSocketFrameCodec.CreateTextFrame('', FIsClientMode, False, True);
+  WriteRawBytes(TZWebSocketFrameCodec.EncodeFrame(Frame, Pointer(AText), Length(AText)));
 end;
 
 procedure TZWebSocketConnection.SendBinary(const AData: TBytes; ACompress: Boolean);
@@ -1320,8 +1359,14 @@ begin
     Exit;
 
   ShouldCompress := FDeflateEnabled and (ACompress or (Length(AData) >= FDeflateThreshold));
-  Frame := TZWebSocketFrameCodec.CreateBinaryFrame(AData, FIsClientMode, ShouldCompress, True);
-  SendFrameInternal(Frame);
+  if ShouldCompress then
+  begin
+    Frame := TZWebSocketFrameCodec.CreateBinaryFrame(AData, FIsClientMode, True, True);
+    SendFrameInternal(Frame);
+    Exit;
+  end;
+  Frame := TZWebSocketFrameCodec.CreateBinaryFrame(nil, FIsClientMode, False, True);
+  WriteRawBytes(TZWebSocketFrameCodec.EncodeFrame(Frame, Pointer(AData), Length(AData)));
 end;
 
 procedure TZWebSocketConnection.SendPing(const AData: TBytes);
@@ -1530,6 +1575,7 @@ var
   FirstOpcode: Byte;
   MessageCompressed: Boolean;
   BufferStream: TMemoryStream;
+  Accumulated: Int64;
   CloseCodeVal: Word;
   CloseReasonVal: string;
   RawPayload: TBytes;
@@ -1543,7 +1589,8 @@ begin
   Assembling := False;
   FirstOpcode := WS_OP_CONTINUATION;
   MessageCompressed := False;
-  BufferStream := TMemoryStream.Create;
+  BufferStream := nil; // só é criado se a mensagem vier em vários quadros
+  Accumulated := 0;
   try
     while FState = wsStateOpen do
     begin
@@ -1613,20 +1660,28 @@ begin
       end;
 
       // Anti-OOM check across accumulated fragments
-      if (FMaxMessageSize > 0) and (BufferStream.Size + Length(Frame.Payload) > FMaxMessageSize) then
+      if (FMaxMessageSize > 0) and (Accumulated + Length(Frame.Payload) > FMaxMessageSize) then
         raise EZWebSocketMessageTooBig.CreateWithCode(
           WS_CLOSE_MESSAGE_TOO_BIG,
           Format('Assembled WebSocket message exceeds maximum limit (%d bytes)', [FMaxMessageSize])
         );
 
-      if Length(Frame.Payload) > 0 then
+      if (not Frame.Fin) and (BufferStream = nil) then
+        BufferStream := TMemoryStream.Create;
+      if Assigned(BufferStream) and (Length(Frame.Payload) > 0) then
         BufferStream.WriteBuffer(Frame.Payload[0], Length(Frame.Payload));
+      Inc(Accumulated, Length(Frame.Payload));
 
       if Frame.Fin then
       begin
-        SetLength(RawPayload, BufferStream.Size);
-        if BufferStream.Size > 0 then
-          Move(BufferStream.Memory^, RawPayload[0], BufferStream.Size);
+        if BufferStream = nil then
+          RawPayload := Frame.Payload
+        else
+        begin
+          SetLength(RawPayload, BufferStream.Size);
+          if BufferStream.Size > 0 then
+            Move(BufferStream.Memory^, RawPayload[0], BufferStream.Size);
+        end;
 
         if MessageCompressed then
           RawPayload := TZWebSocketDeflate.Decompress(RawPayload, FMaxMessageSize);
