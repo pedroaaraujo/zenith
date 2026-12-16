@@ -386,6 +386,11 @@ begin
     Head(4, 4) + BStr(Prot) + Head(5, QWord($FFFFFFFF)) + BStr('') + BStr(StringOfChar('x', 32)));
   AssertRejectsFast('unprotected com 2^64-1 pares',
     Head(4, 4) + BStr(Prot) + Head(5, High(QWord)) + BStr('') + BStr(StringOfChar('x', 32)));
+  { valor aninhado em claim desconhecida: passa por SkipValue, também antes da assinatura }
+  AssertRejectsFast('unprotected com array aninhado de 2^32 itens',
+    Head(4, 4) + BStr(Prot) + Head(5, 1) + IntCbor(4) + Head(4, QWord($FFFFFFFF)) + BStr('') + BStr(StringOfChar('x', 32)));
+  AssertRejectsFast('unprotected com mapa aninhado de 2^32 pares',
+    Head(4, 4) + BStr(Prot) + Head(5, 1) + IntCbor(4) + Head(5, QWord($FFFFFFFF)) + BStr('') + BStr(StringOfChar('x', 32)));
   { 2) cabeçalho protegido declarando 2^32 pares }
   AssertRejectsFast('protected com 2^32 pares',
     Head(4, 4) + BStr(Head(5, QWord($FFFFFFFF))) + Head(5, 0) + BStr('') + BStr(StringOfChar('x', 32)));
@@ -418,15 +423,17 @@ procedure TTestZenithCwt.TestRawTokenEndingInWhitespaceByteViaStringOverload;
 { Regressão: StringToTokenBytes aplicava Trim antes de reconhecer o binário cru;
   assinatura terminada em $20/$09/$0A/$0D era truncada (falha intermitente). }
 var
-  Exp: Int64;
+  FirstExp: Int64;
+  Offset: Integer;
   Tok: RawByteString;
   V: TCWTPayload;
   Found: Integer;
 begin
   Found := 0;
-  for Exp := NowUnix + 600 to NowUnix + 600 + 3000 do
+  FirstExp := NowUnix + 600;
+  for Offset := 0 to 3000 do
   begin
-    Tok := ValidToken(Exp);
+    Tok := ValidToken(FirstExp + Offset);
     if not (Byte(Tok[Length(Tok)]) in [$20, $09, $0A, $0D]) then
       Continue;
     Inc(Found);
