@@ -23,6 +23,13 @@ const
   ZENITH_DEFAULT_MAX_BODY_SIZE = 10 * 1024 * 1024;   // ZENITH_MAX_BODY_SIZE (bytes)
   ZENITH_DEFAULT_MAX_HEADER_SIZE = 64 * 1024;        // ZENITH_MAX_HEADER_SIZE (bytes)
   ZENITH_DEFAULT_READ_TIMEOUT_MS = 30000;            // ZENITH_READ_TIMEOUT_MS
+  { Pilha reservada por conexão no modo uma-thread-por-conexão. Em 32 bits, os 4 MB
+    padrão do FPC esgotam os 2 GB de endereços com poucas centenas de conexões. }
+  {$IFDEF CPU32}
+  ZENITH_DEFAULT_THREAD_STACK_SIZE = 512 * 1024;     // ZENITH_THREAD_STACK_SIZE (bytes)
+  {$ELSE}
+  ZENITH_DEFAULT_THREAD_STACK_SIZE = DefaultStackSize;
+  {$ENDIF}
 
 type
   TFPHTTPConnection = class;
@@ -142,6 +149,7 @@ type
     FMaxRequestBodySize: Int64;
     FMaxHeaderSize: Int64;
     FReadTimeout: Integer;
+    FThreadStackSize: Integer;
 
     procedure DoCreateClientHandler(Sender: TObject; out AHandler: TSocketHandler);
     function GetActive: Boolean;
@@ -215,6 +223,8 @@ type
     property MaxHeaderSize: Int64 read FMaxHeaderSize write FMaxHeaderSize;
     // Timeout (ms) de cada leitura e prazo total para receber os headers. 0 desativa.
     property ReadTimeout: Integer read FReadTimeout write FReadTimeout;
+    // Stack reserved for each connection thread (thread-per-connection mode only).
+    property ThreadStackSize: Integer read FThreadStackSize write FThreadStackSize;
   protected
     // Set to true to start listening.
     property Active: Boolean read GetActive write SetActive default False;
@@ -751,7 +761,10 @@ constructor TFPHTTPConnectionThread.CreateConnection(AConnection: TFPHTTPConnect
 begin
   FConnection := AConnection;
   FreeOnTerminate := True;
-  inherited Create(False);
+  if Assigned(AConnection.Server) and (AConnection.Server.ThreadStackSize > 0) then
+    inherited Create(False, AConnection.Server.ThreadStackSize)
+  else
+    inherited Create(False);
 end;
 
 constructor TFPHTTPConnectionThread.CreateConnection(AConnection: TFPHTTPConnection; AThreadList: TThreadList);
@@ -759,7 +772,13 @@ begin
   FThreadList := AThreadList;
   if Assigned(FThreadList) then
     FThreadList.Add(Self);
-  CreateConnection(AConnection);
+  try
+    CreateConnection(AConnection);
+  except
+    if Assigned(FThreadList) then
+      FThreadList.Remove(Self);
+    raise;
+  end;
 end;
 
 procedure TFPHTTPConnectionThread.Execute;
@@ -1019,7 +1038,16 @@ begin
         // If enqueued successfully, the worker thread takes ownership of Con and frees it
       end
       else
+      try
         CreateConnectionThread(Con); // Fallback modo thread-per-request
+      except
+        // Sem recursos para outra thread: recusa esta conexão e continua aceitando
+        on E: EThread do
+        begin
+          HandleRequestError(Self, E);
+          Con.Free;
+        end;
+      end;
     end
     else
       Con.HandleRequest;
@@ -1083,6 +1111,7 @@ begin
   FMaxRequestBodySize := StrToInt64Def(GetEnvironmentVariable('ZENITH_MAX_BODY_SIZE'), ZENITH_DEFAULT_MAX_BODY_SIZE);
   FMaxHeaderSize := StrToInt64Def(GetEnvironmentVariable('ZENITH_MAX_HEADER_SIZE'), ZENITH_DEFAULT_MAX_HEADER_SIZE);
   FReadTimeout := StrToIntDef(GetEnvironmentVariable('ZENITH_READ_TIMEOUT_MS'), ZENITH_DEFAULT_READ_TIMEOUT_MS);
+  FThreadStackSize := StrToIntDef(GetEnvironmentVariable('ZENITH_THREAD_STACK_SIZE'), ZENITH_DEFAULT_THREAD_STACK_SIZE);
 end;
 
 procedure TFPCustomHttpServer.WaitForRequests(MaxAttempts: Integer);

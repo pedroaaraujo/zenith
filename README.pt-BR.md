@@ -390,6 +390,7 @@ Ordem de resolução: `SetEnvVariable` > ambiente do sistema > `.env` (lido uma 
 | `ZENITH_MAX_BODY_SIZE` | `10485760` | Corpo máximo em bytes; `Content-Length` maior responde `413`. |
 | `ZENITH_MAX_HEADER_SIZE` | `65536` | Tamanho máximo da linha inicial mais headers; acima disso responde `431`. |
 | `ZENITH_READ_TIMEOUT_MS` | `30000` | Timeout de cada leitura e prazo total para receber os headers (`408`). Vale só durante a leitura da requisição; SSE/WebSocket não são afetados. `0` desativa. |
+| `ZENITH_THREAD_STACK_SIZE` | `4194304` (64 bits) / `524288` (32 bits) | Pilha reservada por thread de conexão, em bytes (modo uma thread por conexão). Menor por padrão em 32 bits, onde o espaço de endereços é de 2 a 4 GB. |
 | `ZENITH_CRUD_MAX_PAGE_SIZE` | `100` | Teto de `limit`/`page_size` nas listagens do `TZenithCrud`. |
 | `ZENITH_JWT_ISSUER` / `ZENITH_JWT_AUDIENCE` | *(vazio)* | Quando definidos, os tokens saem com `iss`/`aud` e a validação exige que coincidam. |
 | `ZENITH_WS_ALLOWED_ORIGINS` | *(vazio)* | Handshakes WebSocket com header `Origin` precisam ser da mesma origem (`Host`) ou estar listados; `*` libera qualquer. Clientes sem `Origin` são aceitos. |
