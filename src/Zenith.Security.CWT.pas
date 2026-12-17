@@ -882,7 +882,8 @@ end;
 procedure TCborReader.SkipValue(ADepth: Integer);
 var
   Major, AddInfo: Byte;
-  UVal, I: UInt64;
+  UVal: UInt64;
+  I: Integer;
 begin
   if ADepth > MAX_CWT_DEPTH then
     raise ECWTMalformed.Create('CBOR maximum nesting depth exceeded');
@@ -898,12 +899,17 @@ begin
     end;
     4:
     begin
-      for I := 1 to UVal do
+      { Cada elemento ocupa >= 1 byte; ver ReadArrayHeader. }
+      if UVal > UInt64(Remaining) then
+        raise ECWTMalformed.Create('CBOR array length exceeds stream boundaries');
+      for I := 1 to Integer(UVal) do
         SkipValue(ADepth + 1);
     end;
     5:
     begin
-      for I := 1 to UVal * 2 do
+      if UVal > UInt64(Remaining) div 2 then
+        raise ECWTMalformed.Create('CBOR map length exceeds stream boundaries');
+      for I := 1 to Integer(UVal) * 2 do
         SkipValue(ADepth + 1);
     end;
     6:
@@ -1436,7 +1442,10 @@ class function TCWT.ValidateToken(const Token: RawByteString; AllowExpiredWithin
 var
   Reader: TCborReader;
   FirstByte: Byte;
-  TagVal, ArrayCount, PairCount, ItemCount, I, J: UInt64;
+  TagVal, ArrayCount, PairCount, ItemCount: UInt64;
+  { Contadores Integer: o FPC não aceita for com 64 bits em i386. As contagens
+    já vêm limitadas pelo tamanho do buffer em ReadArrayHeader/ReadMapHeader. }
+  I, J: Integer;
   ProtStart, ProtLen, PayloadStart, PayloadLen: Integer;
   ProtBstrSlice, PayloadBstrSlice: RawByteString;
   ProtBytes, PayloadBytes, SignatureRaw: RawByteString;
@@ -1499,7 +1508,7 @@ begin
     ProtReader.Init(ProtBytes);
     if ProtReader.ReadMapHeader(PairCount) then
     begin
-      for I := 1 to PairCount do
+      for I := 1 to Integer(PairCount) do
       begin
         // Check key
         if ProtReader.ReadInt64(IntKey) and (IntKey = COSE_HEADER_ALG) then
@@ -1526,7 +1535,7 @@ begin
   // Item 1: unprotected map
   if not Reader.ReadMapHeader(PairCount) then
     raise ECWTMalformed.Create('Malformed CWT: unprotected header must be a map');
-  for I := 1 to PairCount * 2 do
+  for I := 1 to Integer(PairCount) * 2 do
     Reader.SkipValue;
 
   // Item 2: payload (bstr)
@@ -1578,7 +1587,7 @@ begin
     if not PayloadReader.ReadMapHeader(PairCount) then
       raise ECWTMalformed.Create('Malformed CWT payload: expected CBOR map');
 
-    for I := 1 to PairCount do
+    for I := 1 to Integer(PairCount) do
     begin
       FirstByte := PayloadReader.PeekByte;
       Major := FirstByte shr 5;
@@ -1631,7 +1640,7 @@ begin
           if (PayloadReader.PeekByte shr 5) = 4 then
           begin
             PayloadReader.ReadArrayHeader(ItemCount);
-            for J := 1 to ItemCount do
+            for J := 1 to Integer(ItemCount) do
             begin
               ClaimOk(PayloadReader.ReadTextString(StrVal), 'roles');
               if Result.FRoles.IndexOf(StrVal) < 0 then
@@ -1646,7 +1655,7 @@ begin
           if (PayloadReader.PeekByte shr 5) = 4 then
           begin
             PayloadReader.ReadArrayHeader(ItemCount);
-            for J := 1 to ItemCount do
+            for J := 1 to Integer(ItemCount) do
             begin
               ClaimOk(PayloadReader.ReadTextString(StrVal), 'permissions');
               if Result.FPermissions.IndexOf(StrVal) < 0 then
