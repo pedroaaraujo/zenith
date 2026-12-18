@@ -24,7 +24,7 @@ uses
   Zenith.Hash, Zenith.Env, Zenith.Exceptions, Zenith.Auth.JWT,
   Zenith.Idempotency, Zenith.Preconditions, Zenith.MergePatch,
   Zenith.WebSocket, Zenith.Gzip, Zenith.Log,
-  Zenith.Consts, Zenith.Constants;
+  Zenith.Consts, Zenith.Constants, Zenith.Core;
 
 type
   TPatchProbe = class(TDeltaModel)
@@ -61,6 +61,7 @@ type
     procedure TestMergePatchModelAndMediaType;
     procedure TestWebSocketHandshakeAndFrames;
     procedure TestGzipThresholdAndMimeFilter;
+    procedure TestHandleExceptCallStackSoComModoDepuracao;
     procedure TestLoggerStructuredJsonAndAsyncFile;
     procedure TestLegacyConstsMatchConstants;
     procedure TestPreconditionFailedContentType;
@@ -494,6 +495,44 @@ begin
     AssertEquals(412, Resp.Code);
     AssertEquals('application/problem+json; charset=utf-8', Resp.ContentType);
   finally
+    Resp.Free;
+    Req.Free;
+  end;
+end;
+
+procedure TTestZenithUnit.TestHandleExceptCallStackSoComModoDepuracao;
+var
+  Req: TRequest;
+  Resp: TProbeResponse;
+begin
+  Req := TRequest.Create;
+  Resp := TProbeResponse.Create(Req);
+  try
+    { Modo desligado: resposta 500 genérica, sem pilha de chamadas. }
+    SetEnvVariable('ZENITH_ENABLE_DEBUG_INFO', 'N');
+    try
+      raise EInvalidCast.Create('Invalid type cast');
+    except
+      on E: Exception do HandleExcept(E, Req, Resp);
+    end;
+    AssertEquals(500, Resp.Code);
+    AssertEquals(0, Pos('Call Stack', Resp.Content));
+    AssertEquals(0, Pos('Invalid type cast', Resp.Content));
+    Resp.Free;
+    Resp := TProbeResponse.Create(Req);
+
+    { Modo ligado: qualquer erro 5xx (aqui EInvalidCast) expõe a pilha. }
+    SetEnvVariable('ZENITH_ENABLE_DEBUG_INFO', 'Y');
+    try
+      raise EInvalidCast.Create('Invalid type cast');
+    except
+      on E: Exception do HandleExcept(E, Req, Resp);
+    end;
+    AssertEquals(500, Resp.Code);
+    AssertTrue('deve conter a pilha', Pos('Call Stack', Resp.Content) > 0);
+    AssertTrue('deve conter a mensagem', Pos('Invalid type cast', Resp.Content) > 0);
+  finally
+    SetEnvVariable('ZENITH_ENABLE_DEBUG_INFO', '');
     Resp.Free;
     Req.Free;
   end;

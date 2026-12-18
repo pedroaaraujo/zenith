@@ -8,6 +8,7 @@ uses
   Classes, SysUtils, custhttpapp, HTTPDefs, DeltaValidator, fpjson,
   Zenith.Exceptions, Zenith.MergePatch, Zenith.Log, Zenith.Constants, Zenith.Types, Zenith.Env, Zenith.Messages;
 
+procedure HandleExcept(E: Exception; AReq: TRequest; AResp: TResponse);
 procedure ConfigureApplication(App: TCustomHTTPApplication);
 
 implementation
@@ -119,28 +120,6 @@ begin
   else if E is EServerError then
   begin
     AResp.Code := HTTP_STATUS_INTERNAL_SERVER_ERROR;
-
-    if GetEnvBool('ZENITH_ENABLE_DEBUG_INFO', False) then
-    begin
-      if Assigned(BackTraceStrFunc) then
-        CallStack := CallStack + BackTraceStrFunc(ExceptAddr) + sLineBreak
-      else
-        CallStack := CallStack + HexStr(PtrUInt(ExceptAddr), SizeOf(PtrUInt) * 2) + sLineBreak;
-
-      if ExceptFrameCount > 0 then
-      begin
-        for I := 0 to ExceptFrameCount - 1 do
-        begin
-          if Assigned(BackTraceStrFunc) then
-            CallStack := CallStack + BackTraceStrFunc(ExceptFrames[I]) + sLineBreak
-          else
-            CallStack := CallStack + HexStr(PtrUInt(ExceptFrames[I]), SizeOf(PtrUInt) * 2) + sLineBreak;
-        end;
-      end;
-
-      Detail := E.Message + sLineBreak + '--- Call Stack ---' + sLineBreak + CallStack;
-      ZenithLogger.Error(E.ClassName + sLineBreak + Detail);
-    end;
   end
   else if E is HTTPException then
   begin
@@ -155,6 +134,23 @@ begin
     AResp.ContentType := MIME_APPLICATION_PROBLEM_JSON_UTF8;
     AResp.Content := EZenithException(E).ToProblemJson;
     UseZenithProblemJson := True;
+  end;
+
+  { Modo de depuração: qualquer erro 5xx expõe a pilha de chamadas (não só
+    EServerError). Desligado por padrão; nunca ligar em produção. }
+  if (AResp.Code >= 500) and (not UseZenithProblemJson) and
+     GetEnvBool('ZENITH_ENABLE_DEBUG_INFO', False) then
+  begin
+    if Assigned(BackTraceStrFunc) then
+      CallStack := CallStack + BackTraceStrFunc(ExceptAddr) + sLineBreak
+    else
+      CallStack := CallStack + HexStr(PtrUInt(ExceptAddr), SizeOf(PtrUInt) * 2) + sLineBreak;
+    for I := 0 to ExceptFrameCount - 1 do
+      if Assigned(BackTraceStrFunc) then
+        CallStack := CallStack + BackTraceStrFunc(ExceptFrames[I]) + sLineBreak
+      else
+        CallStack := CallStack + HexStr(PtrUInt(ExceptFrames[I]), SizeOf(PtrUInt) * 2) + sLineBreak;
+    Detail := E.Message + sLineBreak + '--- Call Stack ---' + sLineBreak + CallStack;
   end;
 
   if not UseZenithProblemJson then
@@ -174,7 +170,11 @@ begin
   { Erros 5xx: registrar classe e mensagem no servidor (nunca no corpo da
     resposta, que permanece genérico fora do modo de depuração). }
   if AResp.Code >= 500 then
+  begin
     LogLine := LogLine + ' - ' + E.ClassName + ': ' + E.Message;
+    if CallStack <> '' then
+      LogLine := LogLine + sLineBreak + '--- Call Stack ---' + sLineBreak + CallStack;
+  end;
 
   if ZenithLogger <> nil then
   begin
