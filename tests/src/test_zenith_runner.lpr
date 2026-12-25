@@ -8,7 +8,8 @@ uses
   {$ENDIF}
   Classes, SysUtils, consoletestrunner,
   test_zenith_unit,
-  test_zenith_e2e;
+  test_zenith_e2e,
+  test_zenith_http2;
 
 type
   TZenithTestRunner = class(TTestRunner)

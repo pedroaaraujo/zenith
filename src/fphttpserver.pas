@@ -12,13 +12,15 @@ unit fphttpserver;
 interface
 
 uses
-  Classes, SysUtils, sockets, sslbase, sslsockets, ssockets, resolve, httpdefs,
-  Zenith.ThreadPool;
+  {$IFDEF UNIX}BaseUnix,{$ENDIF} Classes, SysUtils, sockets, sslbase, sslsockets, ssockets, resolve, httpdefs,
+  Zenith.ThreadPool, Zenith.Http2;
 
 const
   ReadBufLen = 4096;
   { Até este tamanho, o corpo da resposta segue na mesma escrita dos cabeçalhos }
   JoinBodyLimit = 16 * 1024;
+  { Cada conexão HTTP/2 usa uma thread; acima disto, novas conexões são recusadas }
+  MaxHttp2Connections = 1024;
   { Limites padrão de leitura (sobrescrevíveis por propriedade ou variável de ambiente) }
   ZENITH_DEFAULT_MAX_BODY_SIZE = 10 * 1024 * 1024;   // ZENITH_MAX_BODY_SIZE (bytes)
   ZENITH_DEFAULT_MAX_HEADER_SIZE = 64 * 1024;        // ZENITH_MAX_HEADER_SIZE (bytes)
@@ -74,6 +76,9 @@ type
     FBuffer: Ansistring;
     FHeaderBytes: Int64;
     FHeaderDeadline: QWord;
+    FHttp2Stream: Boolean;           // requisição vinda de uma sessão HTTP/2
+    FRemoteAddress: String;          // endereço do cliente HTTP/2 (o socket é local)
+    function IsHttp2Preface: Boolean;
     procedure CheckHeaderLimits;
     procedure SendRawError(ACode: Integer; const AReason: string);
     procedure InterPretHeader(ARequest: TFPHTTPConnectionRequest; const AHeader: String);
@@ -108,6 +113,20 @@ type
     constructor CreateConnection(AConnection: TFPHTTPConnection; AThreadList: TThreadList);
     procedure Execute; override;
     property Connection: TFPHTTPConnection read FConnection;
+  end;
+
+  { Uma thread por conexão HTTP/2: a sessão não ocupa vaga do pool de requisições }
+  TZHttp2Thread = class(TThread)
+  private
+    FServer: TFPCustomHttpServer;
+    FSocket: TSocketStream;
+    FSession: TZHttp2Session;
+  protected
+    procedure TerminatedSet; override;
+  public
+    constructor Create(AServer: TFPCustomHttpServer; ASocket: TSocketStream; const ABuffer: RawByteString);
+    destructor Destroy; override;
+    procedure Execute; override;
   end;
 
   { TFPHttpServer }
@@ -150,6 +169,8 @@ type
     FMaxHeaderSize: Int64;
     FReadTimeout: Integer;
     FThreadStackSize: Integer;
+    FHttp2: Boolean;
+    FHttp2Threads: TThreadList;
 
     procedure DoCreateClientHandler(Sender: TObject; out AHandler: TSocketHandler);
     function GetActive: Boolean;
@@ -172,6 +193,11 @@ type
     procedure DoProcessConnection(AItem: TObject);
     procedure EnsureThreadPool;
     procedure DestroyThreadPool;
+    procedure SetHttp2(const AValue: Boolean);
+    procedure RunConnection(ACon: TFPHTTPConnection);
+    procedure StartHttp2(ACon: TFPHTTPConnection);
+    procedure ReleaseHttp2(AStopAll: Boolean);
+    function DispatchHttp2(const ARequest, ARemoteAddress: RawByteString; ASocket: LongInt): Boolean;
   protected
     // Override this to create descendent
     function CreateSSLSocketHandler: TSocketHandler;
@@ -225,6 +251,9 @@ type
     property ReadTimeout: Integer read FReadTimeout write FReadTimeout;
     // Stack reserved for each connection thread (thread-per-connection mode only).
     property ThreadStackSize: Integer read FThreadStackSize write FThreadStackSize;
+    // Atende HTTP/2 na mesma porta, além do HTTP/1.1. Exige Threaded e sistema Unix.
+    // Padrão: variável ZENITH_HTTP2. Em TLS, use também a unit Zenith.Http2.OpenSSL.
+    property Http2: Boolean read FHttp2 write SetHttp2;
   protected
     // Set to true to start listening.
     property Active: Boolean read GetActive write SetActive default False;
@@ -285,6 +314,8 @@ resourcestring
   SErrSocketActive = 'Operation not allowed while server is active';
   SErrReadingSocket = 'Error reading data from the socket';
   SErrMissingProtocol = 'Missing HTTP protocol version in request';
+  SErrHttp2Unsupported = 'HTTP/2 is only available on Unix systems';
+  SErrHttp2Limit = 'Too many HTTP/2 connections';
 
 function GetStatusCode(ACode: Integer): String;
 begin
@@ -670,7 +701,10 @@ begin
       if (S <> '') then
         InterPretHeader(Result, S);
     until (S = '');
-    Result.RemoteAddress := SocketAddrToString(FSocket.RemoteAddress);
+    if FHttp2Stream then
+      Result.RemoteAddress := FRemoteAddress
+    else
+      Result.RemoteAddress := SocketAddrToString(FSocket.RemoteAddress);
     Result.ServerPort := FServer.Port;
   except
     FreeAndNil(Result);
@@ -708,6 +742,31 @@ begin
     Result := False;
 end;
 
+{ Lê só o bastante para diferenciar o prefácio HTTP/2 de uma requisição HTTP/1.1;
+  o que foi lido fica em FBuffer para quem seguir atendendo. }
+function TFPHTTPConnection.IsHttp2Preface: Boolean;
+var
+  Deadline: QWord;
+  L, R: Integer;
+begin
+  Deadline := GetTickCount64 + QWord(FServer.ReadTimeout);
+  repeat
+    L := Length(FBuffer);
+    if L >= Length(HTTP2_PREFACE) then
+      Exit(Copy(FBuffer, 1, Length(HTTP2_PREFACE)) = HTTP2_PREFACE);
+    if Copy(HTTP2_PREFACE, 1, L) <> FBuffer then
+      Exit(False);
+    if (FServer.ReadTimeout > 0) and (GetTickCount64 > Deadline) then
+      raise EHTTPServer.CreateHelp('Request header timeout', 408);
+    SetLength(FBuffer, L + ReadBufLen);
+    R := FSocket.Read(FBuffer[L + 1], ReadBufLen);
+    if R < 0 then
+      raise EHTTPServer.Create(SErrReadingSocket);
+    SetLength(FBuffer, L + R);
+  until R = 0;
+  Result := False;
+end;
+
 procedure TFPHTTPConnection.HandleRequest;
 var
   Req: TFPHTTPConnectionRequest;
@@ -717,6 +776,11 @@ begin
     SetupSocket;
     if Assigned(FServer) and (FServer.ReadTimeout > 0) then
       FSocket.IOTimeout := FServer.ReadTimeout;
+    if Assigned(FServer) and FServer.Http2 and FServer.Threaded and not FHttp2Stream and IsHttp2Preface then
+    begin
+      FServer.StartHttp2(Self);
+      Exit;
+    end;
     Req := ReadRequestHeaders;
     try
       Req.ServerPort := Server.Port;
@@ -795,7 +859,158 @@ begin
   end;
 end;
 
+{ TZHttp2Thread }
+
+constructor TZHttp2Thread.Create(AServer: TFPCustomHttpServer; ASocket: TSocketStream; const ABuffer: RawByteString);
+begin
+  FServer := AServer;
+  FSocket := ASocket;
+  FSession := TZHttp2Session.Create(ASocket, ABuffer, SocketAddrToString(ASocket.RemoteAddress),
+    @AServer.DispatchHttp2, AServer.MaxRequestBodySize, AServer.MaxHeaderSize, AServer.ReadTimeout);
+  inherited Create(True);
+end;
+
+destructor TZHttp2Thread.Destroy;
+begin
+  inherited Destroy;
+  FreeAndNil(FSession);
+  FreeAndNil(FSocket);
+end;
+
+procedure TZHttp2Thread.Execute;
+{$IFDEF UNIX}
+var
+  Signals: TSigSet;
+{$ENDIF}
+begin
+  {$IFDEF UNIX}
+  { O OpenSSL escreve sem MSG_NOSIGNAL: se o cliente já saiu, o SIGPIPE
+    encerraria o processo. Bloqueado nesta thread, vira erro de escrita. }
+  FpSigEmptySet(Signals);
+  FpSigAddSet(Signals, SIGPIPE);
+  FpSigProcMask(SIG_BLOCK, @Signals, nil);
+  {$ENDIF}
+  try
+    FSession.Run;
+  except
+    on E: Exception do
+      FServer.HandleRequestError(FServer, E);
+  end;
+  { Fecha já: o objeto só é liberado quando chegar outra conexão HTTP/2 }
+  FSession.DropAll;
+  FreeAndNil(FSocket);
+end;
+
+procedure TZHttp2Thread.TerminatedSet;
+begin
+  FSession.Stop;
+  inherited TerminatedSet;
+end;
+
 { TFPCustomHttpServer }
+
+procedure TFPCustomHttpServer.SetHttp2(const AValue: Boolean);
+begin
+  if FHttp2 = AValue then
+    Exit;
+  CheckInactive;
+  if AValue and not HTTP2_SUPPORTED then
+    raise EHTTPServer.Create(SErrHttp2Unsupported);
+  FHttp2 := AValue;
+  ZenithHttp2Enabled := AValue;
+end;
+
+{ Assume o socket da conexão recém-aceita e a atende em thread própria }
+procedure TFPCustomHttpServer.StartHttp2(ACon: TFPHTTPConnection);
+var
+  Session: TZHttp2Thread;
+  Buffer: RawByteString;
+  Count: Integer;
+begin
+  ReleaseHttp2(False);
+  Count := FHttp2Threads.LockList.Count;
+  FHttp2Threads.UnlockList;
+  if Count >= MaxHttp2Connections then
+    raise EHTTPServer.Create(SErrHttp2Limit);
+  Buffer := ACon.TakeBuffer;
+  Delete(Buffer, 1, Length(HTTP2_PREFACE));
+  Session := TZHttp2Thread.Create(Self, ACon.FSocket, Buffer);
+  ACon.FSocket := nil;
+  FHttp2Threads.Add(Session);
+  Session.Start;
+end;
+
+{ Libera as sessões encerradas; com AStopAll, encerra também as ativas }
+procedure TFPCustomHttpServer.ReleaseHttp2(AStopAll: Boolean);
+var
+  List, Done: TList;
+  I: Integer;
+begin
+  Done := TList.Create;
+  try
+    List := FHttp2Threads.LockList;
+    try
+      for I := List.Count - 1 downto 0 do
+        if AStopAll or TThread(List[I]).Finished then
+        begin
+          Done.Add(List[I]);
+          List.Delete(I);
+        end;
+    finally
+      FHttp2Threads.UnlockList;
+    end;
+    for I := 0 to Done.Count - 1 do
+      TZHttp2Thread(Done[I]).Terminate;
+    for I := 0 to Done.Count - 1 do
+      TZHttp2Thread(Done[I]).Free;
+  finally
+    Done.Free;
+  end;
+end;
+
+{ Requisição de um stream HTTP/2: segue o mesmo caminho de uma conexão HTTP/1.1 }
+function TFPCustomHttpServer.DispatchHttp2(const ARequest, ARemoteAddress: RawByteString; ASocket: LongInt): Boolean;
+var
+  Con: TFPHTTPConnection;
+begin
+  Result := Active;
+  if not Result then
+    Exit;
+  Con := CreateConnection(TSocketStream.Create(ASocket));
+  Con.FServer := Self;
+  Con.OnRequestError := @HandleRequestError;
+  Con.FHttp2Stream := True;
+  Con.FRemoteAddress := ARemoteAddress;
+  Con.FBuffer := ARequest;
+  RunConnection(Con);
+end;
+
+{ Entrega a conexão ao pool ou a uma thread própria, que passa a ser a dona dela }
+procedure TFPCustomHttpServer.RunConnection(ACon: TFPHTTPConnection);
+begin
+  if FUseThreadPool then
+  begin
+    EnsureThreadPool;
+    if not FThreadPool.QueueWork(ACon) then
+    begin
+      // Queue full: reject safely and close connection
+      HandleRequestError(Self, EHTTPServer.Create('Server busy: ThreadPool queue full'));
+      ACon.Free;
+    end;
+    // If enqueued successfully, the worker thread takes ownership of ACon and frees it
+  end
+  else
+  try
+    CreateConnectionThread(ACon); // Fallback modo thread-per-request
+  except
+    // Sem recursos para outra thread: recusa esta conexão e continua aceitando
+    on E: EThread do
+    begin
+      HandleRequestError(Self, E);
+      ACon.Free;
+    end;
+  end;
+end;
 
 procedure TFPCustomHttpServer.HandleRequestError(Sender: TObject; E: Exception);
 begin
@@ -897,6 +1112,7 @@ begin
     else
     begin
       StopServerSocket;
+      ReleaseHttp2(True);
       if Assigned(FThreadPool) then
         FThreadPool.Stop;
     end;
@@ -1025,30 +1241,7 @@ begin
     Con.FServer := Self;
     Con.OnRequestError := @HandleRequestError;
     if Threaded then
-    begin
-      if FUseThreadPool then
-      begin
-        EnsureThreadPool;
-        if not FThreadPool.QueueWork(Con) then
-        begin
-          // Queue full: reject safely and close connection
-          HandleRequestError(Self, EHTTPServer.Create('Server busy: ThreadPool queue full'));
-          Con.Free;
-        end;
-        // If enqueued successfully, the worker thread takes ownership of Con and frees it
-      end
-      else
-      try
-        CreateConnectionThread(Con); // Fallback modo thread-per-request
-      except
-        // Sem recursos para outra thread: recusa esta conexão e continua aceitando
-        on E: EThread do
-        begin
-          HandleRequestError(Self, E);
-          Con.Free;
-        end;
-      end;
-    end
+      RunConnection(Con)
     else
       Con.HandleRequest;
   finally
@@ -1112,6 +1305,8 @@ begin
   FMaxHeaderSize := StrToInt64Def(GetEnvironmentVariable('ZENITH_MAX_HEADER_SIZE'), ZENITH_DEFAULT_MAX_HEADER_SIZE);
   FReadTimeout := StrToIntDef(GetEnvironmentVariable('ZENITH_READ_TIMEOUT_MS'), ZENITH_DEFAULT_READ_TIMEOUT_MS);
   FThreadStackSize := StrToIntDef(GetEnvironmentVariable('ZENITH_THREAD_STACK_SIZE'), ZENITH_DEFAULT_THREAD_STACK_SIZE);
+  FHttp2Threads := TThreadList.Create;
+  Http2 := SameText(GetEnvironmentVariable('ZENITH_HTTP2'), 'Y');
 end;
 
 procedure TFPCustomHttpServer.WaitForRequests(MaxAttempts: Integer);
@@ -1180,6 +1375,7 @@ var
   I: Integer;
 begin
   Active := False;
+  ReleaseHttp2(True);
   if Threaded and (FConnectionCount > 0) then
   begin
     WaitForRequests;
@@ -1196,6 +1392,7 @@ begin
     end;
   end;
   DestroyThreadPool;
+  FreeAndNil(FHttp2Threads);
   FreeAndNil(FConnectionThreadList);
   FreeAndNil(FCertificateData);
   inherited Destroy;
