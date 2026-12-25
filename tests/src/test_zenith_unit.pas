@@ -59,6 +59,7 @@ type
     procedure TestIdempotencyStoreLifecycleAndLRU;
     procedure TestPreconditionsRFC7232;
     procedure TestMergePatchModelAndMediaType;
+    procedure TestRouterAceitaMergePatch;
     procedure TestWebSocketHandshakeAndFrames;
     procedure TestGzipThresholdAndMimeFilter;
     procedure TestHandleExceptCallStackSoComModoDepuracao;
@@ -482,6 +483,37 @@ begin
   AssertEquals(MIME_APPLICATION_PROBLEM_JSON_UTF8, ApplicationProblemJson);
 end;
 {$POP}
+
+procedure TTestZenithUnit.TestRouterAceitaMergePatch;
+
+  function Codigo(const ATipo: string): Integer;
+  var
+    Router: THTTPRouter;
+    Req: TRequest;
+    Resp: TProbeResponse;
+  begin
+    Router := THTTPRouter.Create(nil);
+    Req := TRequest.Create;
+    Resp := TProbeResponse.Create(Req);
+    try
+      Router.RegisterRoute('/itens/:id', rmPatch, @DummyHandler);
+      Req.Method := 'PATCH';
+      Req.PathInfo := '/itens/1';
+      Req.ContentType := ATipo;
+      Req.Content := '{}';
+      Router.RouteRequest(Req, Resp);
+      Result := Resp.Code;
+    finally
+      Resp.Free;
+      Req.Free;
+      Router.Free;
+    end;
+  end;
+
+begin
+  AssertEquals(200, Codigo('application/merge-patch+json; charset=utf-8'));
+  AssertEquals(400, Codigo('application/desconhecido'));
+end;
 
 procedure TTestZenithUnit.TestPreconditionFailedContentType;
 var

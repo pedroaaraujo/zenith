@@ -1305,6 +1305,7 @@ begin
       // List of accepted canonical media types
       if not (
          (CTBase = 'application/json') or
+         (CTBase = 'application/merge-patch+json') or
          (CTBase = 'application/cbor') or
          (CTBase = 'application/bson') or
          (CTBase = 'application/x-bson') or
@@ -1321,7 +1322,7 @@ begin
       begin
         AResponse.Code := 400;
         AResponse.ContentType := 'application/problem+json; charset=utf-8';
-        AResponse.Content := '{"type":"urn:zenith:problem:unsupported-media-type","title":"Bad Request","status":400,"detail":"Content-Type não suportado. Formatos aceitos: application/json, application/cbor, application/bson, application/xml, text/csv, text/plain, application/x-www-form-urlencoded, multipart/form-data."}';
+        AResponse.Content := '{"type":"urn:zenith:problem:unsupported-media-type","title":"Bad Request","status":400,"detail":"Content-Type não suportado. Formatos aceitos: application/json, application/merge-patch+json, application/cbor, application/bson, application/xml, text/csv, text/plain, application/x-www-form-urlencoded, multipart/form-data."}';
         AResponse.SendContent;
         Exit;
       end;
