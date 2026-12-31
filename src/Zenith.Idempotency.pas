@@ -1215,6 +1215,8 @@ begin
     if AResponse.Contents is TStringList then
       TStringList(AResponse.Contents).SkipLastLineBreak := True;
     AResponse.Content := Existing.ResponseBody;
+    { Contents counts one line break more than what is sent when SkipLastLineBreak is on }
+    AResponse.ContentLength := Length(AResponse.Content);
     AResponse.SetCustomHeader('Idempotent-Replayed', 'true');
     Result := False;
     Exit;
