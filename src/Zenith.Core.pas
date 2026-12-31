@@ -136,10 +136,9 @@ begin
     UseZenithProblemJson := True;
   end;
 
-  { Modo de depuração: qualquer erro 5xx expõe a pilha de chamadas (não só
-    EServerError). Desligado por padrão; nunca ligar em produção. }
-  if (AResp.Code >= 500) and (not UseZenithProblemJson) and
-     GetEnvBool('ZENITH_ENABLE_DEBUG_INFO', False) then
+  { Todo erro 5xx registra a pilha no servidor. Só o modo de depuração a expõe na
+    resposta: desligado por padrão, nunca ligar em produção. }
+  if AResp.Code >= 500 then
   begin
     if Assigned(BackTraceStrFunc) then
       CallStack := CallStack + BackTraceStrFunc(ExceptAddr) + sLineBreak
@@ -150,7 +149,8 @@ begin
         CallStack := CallStack + BackTraceStrFunc(ExceptFrames[I]) + sLineBreak
       else
         CallStack := CallStack + HexStr(PtrUInt(ExceptFrames[I]), SizeOf(PtrUInt) * 2) + sLineBreak;
-    Detail := E.Message + sLineBreak + '--- Call Stack ---' + sLineBreak + CallStack;
+    if (not UseZenithProblemJson) and GetEnvBool('ZENITH_ENABLE_DEBUG_INFO', False) then
+      Detail := E.Message + sLineBreak + '--- Call Stack ---' + sLineBreak + CallStack;
   end;
 
   if not UseZenithProblemJson then

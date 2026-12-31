@@ -536,9 +536,16 @@ procedure TTestZenithUnit.TestHandleExceptCallStackSoComModoDepuracao;
 var
   Req: TRequest;
   Resp: TProbeResponse;
+  LoggerAnterior: TZenithLogger;
+  Arquivo: string;
+  Linhas: TStringList;
 begin
   Req := TRequest.Create;
   Resp := TProbeResponse.Create(Req);
+  Arquivo := GetTempFileName(GetTempDir, 'zlog');
+  LoggerAnterior := ZenithLogger;
+  ZenithLogger := TZenithLogger.Create(Arquivo);
+  Linhas := TStringList.Create;
   try
     { Modo desligado: resposta 500 genérica, sem pilha de chamadas. }
     SetEnvVariable('ZENITH_ENABLE_DEBUG_INFO', 'N');
@@ -550,6 +557,11 @@ begin
     AssertEquals(500, Resp.Code);
     AssertEquals(0, Pos('Call Stack', Resp.Content));
     AssertEquals(0, Pos('Invalid type cast', Resp.Content));
+    { No servidor a pilha é sempre registrada: sem ela a falha não tem como ser localizada. }
+    ZenithLogger.Flush;
+    Linhas.LoadFromFile(Arquivo);
+    AssertTrue('o registro deve conter a mensagem', Pos('Invalid type cast', Linhas.Text) > 0);
+    AssertTrue('o registro deve conter a pilha', Pos('Call Stack', Linhas.Text) > 0);
     Resp.Free;
     Resp := TProbeResponse.Create(Req);
 
@@ -565,6 +577,10 @@ begin
     AssertTrue('deve conter a mensagem', Pos('Invalid type cast', Resp.Content) > 0);
   finally
     SetEnvVariable('ZENITH_ENABLE_DEBUG_INFO', '');
+    ZenithLogger.Free;
+    ZenithLogger := LoggerAnterior;
+    Linhas.Free;
+    DeleteFile(Arquivo);
     Resp.Free;
     Req.Free;
   end;
